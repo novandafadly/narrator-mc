@@ -29,12 +29,25 @@ if [ ! -d "$DITTO_DIR" ]; then
   git clone --depth 1 https://github.com/antgroup/ditto-talkinghead.git "$DITTO_DIR"
 fi
 
-# OpenCV (cv2) butuh libGL/libglib di VM Ubuntu polos (mis. GCP Deep Learning VM)
+# Paket sistem yang sering belum ada di VM Ubuntu polos (mis. GCP Deep Learning VM):
+# - libGL/libglib untuk OpenCV (cv2)
+# - header Python + compiler untuk modul Cython Ditto (pyximport -> blend_images_cy)
+PY_INC="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])' 2>/dev/null || true)"
+APT_PKGS=""
 if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p | grep -q 'libGL\.so\.1'; then
-  echo ">>> Memasang libgl1 + libglib2.0-0 (dibutuhkan OpenCV)..."
+  APT_PKGS="$APT_PKGS libgl1 libglib2.0-0"
+fi
+if [ -n "$PY_INC" ] && [ ! -f "$PY_INC/Python.h" ]; then
+  APT_PKGS="$APT_PKGS python3-dev"
+fi
+if ! command -v gcc >/dev/null 2>&1; then
+  APT_PKGS="$APT_PKGS build-essential"
+fi
+if [ -n "$APT_PKGS" ] && command -v apt-get >/dev/null 2>&1; then
+  echo ">>> Memasang paket sistem:$APT_PKGS ..."
   SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
-  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq libgl1 libglib2.0-0 \
-    || echo "PERINGATAN: gagal memasang libgl1; jalankan manual: sudo apt-get install -y libgl1 libglib2.0-0"
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq $APT_PKGS \
+    || echo "PERINGATAN: gagal memasang paket; jalankan manual: sudo apt-get install -y$APT_PKGS"
 fi
 
 echo ">>> Memastikan dependensi Python terpasang..."
