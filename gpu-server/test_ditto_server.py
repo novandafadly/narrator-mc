@@ -75,6 +75,39 @@ class TestDittoServerHelpers(unittest.TestCase):
         res1["x_s_info_lst"].append(99)
         self.assertEqual(res2["x_s_info_lst"], [1, 2])
 
+    def test_x264_params_default_and_env_override(self):
+        env = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("DITTO_X264_")}
+        with mock.patch.dict("os.environ", env, clear=True):
+            self.assertEqual(ditto_server.x264_params(), ["-preset", "veryfast", "-crf", "20"])
+        with mock.patch.dict("os.environ", {"DITTO_X264_PRESET": "ultrafast", "DITTO_X264_CRF": "23"}):
+            self.assertEqual(ditto_server.x264_params(), ["-preset", "ultrafast", "-crf", "23"])
+
+    def test_install_fast_writer_replaces_ditto_writer(self):
+        fake_writer = mock.MagicMock()
+        fake_imageio = mock.MagicMock()
+        fake_imageio.get_writer.return_value = fake_writer
+        spo = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"imageio": fake_imageio}), \
+                mock.patch.dict("os.environ", {"DITTO_X264_PRESET": "veryfast", "DITTO_X264_CRF": "20"}):
+            ditto_server.install_fast_writer(spo)
+            with tempfile.TemporaryDirectory() as td:
+                w = spo.VideoWriterByImageIO(str(Path(td) / "out.mp4.tmp.mp4"), fps=25)
+                kwargs = fake_imageio.get_writer.call_args.kwargs
+                self.assertEqual(kwargs["codec"], "libx264")
+                self.assertEqual(kwargs["fps"], 25)
+                self.assertEqual(kwargs["ffmpeg_params"], ["-preset", "veryfast", "-crf", "20"])
+
+                import numpy as np
+                img = np.zeros((2, 2, 3), dtype=np.uint8)
+                img[..., 0] = 7  # B channel in bgr
+                w(img, fmt="bgr")
+                written = fake_writer.append_data.call_args.args[0]
+                self.assertEqual(int(written[0, 0, 2]), 7)  # moved to R position (rgb)
+                w(img, fmt="rgb")
+                self.assertIs(fake_writer.append_data.call_args.args[0], img)
+                w.close()
+                fake_writer.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
