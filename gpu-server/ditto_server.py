@@ -31,12 +31,31 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="[%(asctime)s] %(levelname)s %(message)s",
-    datefmt="%H:%M:%S",
-)
-log = logging.getLogger("nara-ditto")
+LOG_FORMAT = "[%(asctime)s] %(levelname)s %(message)s"
+LOG_DATEFMT = "%H:%M:%S"
+logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, datefmt=LOG_DATEFMT)
+
+
+def build_logger(name: str = "nara-ditto") -> logging.Logger:
+    """
+    Logger with its own stderr handler that does not depend on the root logger.
+
+    In Colab, TensorFlow/MediaPipe (via absl) reconfigure the root logger after import,
+    which silently swallowed our INFO lines (/speak done, ditto stages). A dedicated
+    handler with propagate=False keeps them visible everywhere.
+    """
+    logger = logging.getLogger(name)
+    if not any(getattr(h, "_nara_handler", False) for h in logger.handlers):
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter(LOG_FORMAT, datefmt=LOG_DATEFMT))
+        handler._nara_handler = True  # type: ignore[attr-defined]
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    return logger
+
+
+log = build_logger()
 
 # Ditto condition_handler.py emotion index order:
 # 0: Angry, 1: Disgust, 2: Fear, 3: Happy, 4: Neutral, 5: Sad, 6: Surprise, 7: Contempt
