@@ -187,6 +187,49 @@ def wrap_avatar_registrar_with_cache(sdk: Any) -> Dict[tuple, Any]:
     return cache
 
 
+def x264_params(preset: Optional[str] = None, crf: Optional[str] = None) -> List[str]:
+    """
+    FFmpeg params for Ditto's intermediate libx264 writer.
+
+    Ditto's default writer uses libx264 preset "medium" + crf 18 on the CPU, which on a
+    4-vCPU GPU VM becomes a bottleneck. "veryfast" + crf 20 is visually identical for a
+    talking head and several times cheaper. Override with DITTO_X264_PRESET / DITTO_X264_CRF.
+    """
+    preset = preset or os.environ.get("DITTO_X264_PRESET", "veryfast")
+    crf = crf or os.environ.get("DITTO_X264_CRF", "20")
+    return ["-preset", str(preset), "-crf", str(crf)]
+
+
+def install_fast_writer(spo_module: Any) -> None:
+    """Replaces Ditto's VideoWriterByImageIO in stream_pipeline_offline with a faster preset."""
+    import imageio
+
+    params = x264_params()
+
+    class FastVideoWriter:
+        def __init__(self, video_path: str, fps: int = 25, **kwargs: Any) -> None:
+            os.makedirs(os.path.dirname(video_path) or ".", exist_ok=True)
+            self.writer = imageio.get_writer(
+                video_path,
+                fps=fps,
+                format="mp4",
+                codec="libx264",
+                quality=None,
+                ffmpeg_params=params,
+                pixelformat="yuv420p",
+                macro_block_size=2,
+            )
+
+        def __call__(self, img: Any, fmt: str = "bgr") -> None:
+            self.writer.append_data(img[..., ::-1] if fmt == "bgr" else img)
+
+        def close(self) -> None:
+            self.writer.close()
+
+    spo_module.VideoWriterByImageIO = FastVideoWriter
+    log.info("Ditto writer: libx264 %s", " ".join(params))
+
+
 def find_ffmpeg() -> str:
     """Returns ffmpeg binary path (system PATH or imageio-ffmpeg fallback)."""
     found = shutil.which("ffmpeg")
@@ -316,7 +359,10 @@ class DittoEngine:
         if str(self.ditto_dir) not in sys.path:
             sys.path.insert(0, str(self.ditto_dir))
 
+        import stream_pipeline_offline
         from stream_pipeline_offline import StreamSDK
+
+        install_fast_writer(stream_pipeline_offline)
 
         log.info(
             "Loading Ditto TalkingHead (%s) on %s | data_root=%s | cfg=%s",
@@ -370,6 +416,7 @@ class DittoEngine:
             t0 = time.perf_counter()
             self.sdk.setup(str(self.source_image), str(output_mp4_path), **setup_kwargs)
             self.sdk.setup_Nd(N_d=num_f, fade_in=f_in, fade_out=f_out)
+            t_setup = time.perf_counter()
 
             if self.sdk.online_mode:
                 chunksize = (3, 5, 2)
@@ -386,10 +433,22 @@ class DittoEngine:
             else:
                 aud_feat = self.sdk.wav2feat.wav2feat(audio_16k)
                 self.sdk.audio2motion_queue.put(aud_feat)
+            t_feat = time.perf_counter()
 
             self.sdk.close()
             tmp_video_path = self.sdk.tmp_output_path
-            ditto_ms = int((time.perf_counter() - t0) * 1000)
+            t_end = time.perf_counter()
+            ditto_ms = int((t_end - t0) * 1000)
+            render_s = max(t_end - t_feat, 1e-6)
+            log.info(
+                "ditto stages | setup=%dms feat=%dms render=%dms | frames=%d (%.1f fps) | audio=%.2fs",
+                int((t_setup - t0) * 1000),
+                int((t_feat - t_setup) * 1000),
+                int(render_s * 1000),
+                num_f,
+                num_f / render_s,
+                len(audio_16k) / 16000.0,
+            )
 
         t_mux = time.perf_counter()
         try:
