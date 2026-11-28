@@ -75,6 +75,29 @@ class TestDittoServerHelpers(unittest.TestCase):
         res1["x_s_info_lst"].append(99)
         self.assertEqual(res2["x_s_info_lst"], [1, 2])
 
+    def test_logger_survives_root_logger_reconfiguration(self):
+        import io
+        import logging
+
+        buf = io.StringIO()
+        root = logging.getLogger()
+        saved = (root.level, list(root.handlers))
+        try:
+            with mock.patch.object(sys, "stderr", buf):
+                logger = ditto_server.build_logger("nara-ditto-test")
+                # Simulate absl/TensorFlow taking over the root logger (as in Colab)
+                root.handlers = []
+                root.setLevel(logging.WARNING)
+                logger.info("/speak done | total=123ms")
+                # Building again must not duplicate the handler
+                ditto_server.build_logger("nara-ditto-test").info("again")
+        finally:
+            root.setLevel(saved[0])
+            root.handlers = saved[1]
+        out = buf.getvalue()
+        self.assertIn("INFO /speak done | total=123ms", out)
+        self.assertEqual(out.count("again"), 1)
+
     def test_x264_params_default_and_env_override(self):
         env = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("DITTO_X264_")}
         with mock.patch.dict("os.environ", env, clear=True):
