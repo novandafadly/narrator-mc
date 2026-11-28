@@ -18,6 +18,13 @@ DITTO_BACKEND="${DITTO_BACKEND:-auto}"
 DITTO_SAMPLING_TIMESTEPS="${DITTO_SAMPLING_TIMESTEPS:-15}"
 PORT="${PORT:-8000}"
 ENABLE_TUNNEL="${ENABLE_TUNNEL:-true}"
+# TensorRT 8.6.1 butuh cuDNN 8 (libcudnn.so.8), sedangkan PyTorch baru memakai cuDNN 9.
+# Pasang cuDNN 8 terpisah agar tidak mengganggu PyTorch:
+#   pip install --no-deps --target "$HOME/cudnn8" nvidia-cudnn-cu12==8.9.7.29
+CUDNN8_DIR="${CUDNN8_DIR:-$HOME/cudnn8}"
+if [ -d "$CUDNN8_DIR/nvidia/cudnn/lib" ]; then
+  export LD_LIBRARY_PATH="$CUDNN8_DIR/nvidia/cudnn/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 
 if [ -z "$SOURCE_IMAGE" ] || [ ! -f "$SOURCE_IMAGE" ]; then
   echo "ERROR: Set SOURCE_IMAGE ke path foto potret Nara (mis. SOURCE_IMAGE=/workspace/nara.jpg $0)"
