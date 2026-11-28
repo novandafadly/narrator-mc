@@ -7,7 +7,8 @@
 #
 # Opsional:
 #   DITTO_BACKEND=auto|trt|pytorch  (default: auto)
-#   DITTO_SAMPLING_TIMESTEPS=15     (15-20 untuk latensi rendah <3 detik)
+#   DITTO_SAMPLING_TIMESTEPS=15     (10-15 untuk latensi rendah; lebih kecil = lebih cepat)
+#   DITTO_MAX_SIZE=1024             (sisi terpanjang video keluaran; 720 jauh lebih cepat)
 #   ENABLE_TUNNEL=true|false        (default: true — ekspos https://xxxx.trycloudflare.com)
 set -euo pipefail
 
@@ -16,6 +17,7 @@ DITTO_DIR="${DITTO_DIR:-$SCRIPT_DIR/ditto-talkinghead}"
 SOURCE_IMAGE="${SOURCE_IMAGE:-}"
 DITTO_BACKEND="${DITTO_BACKEND:-auto}"
 DITTO_SAMPLING_TIMESTEPS="${DITTO_SAMPLING_TIMESTEPS:-15}"
+DITTO_MAX_SIZE="${DITTO_MAX_SIZE:-1024}"
 PORT="${PORT:-8000}"
 ENABLE_TUNNEL="${ENABLE_TUNNEL:-true}"
 # TensorRT 8.6.1 butuh cuDNN 8 (libcudnn.so.8), sedangkan PyTorch baru memakai cuDNN 9.
@@ -127,5 +129,6 @@ python3 "$SCRIPT_DIR/ditto_server.py" \
   --source-image "$SOURCE_IMAGE" \
   --backend "$DITTO_BACKEND" \
   --sampling-timesteps "$DITTO_SAMPLING_TIMESTEPS" \
+  --max-size "$DITTO_MAX_SIZE" \
   --generate-idle \
   --port "$PORT"
