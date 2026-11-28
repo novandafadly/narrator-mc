@@ -30,12 +30,15 @@ if [ ! -d "$DITTO_DIR" ]; then
 fi
 
 # Paket sistem yang sering belum ada di VM Ubuntu polos (mis. GCP Deep Learning VM):
-# - libGL/libglib untuk OpenCV (cv2)
+# - libGL/libglib untuk OpenCV (cv2), libEGL/libGLESv2 untuk MediaPipe
 # - header Python + compiler untuk modul Cython Ditto (pyximport -> blend_images_cy)
 PY_INC="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])' 2>/dev/null || true)"
 APT_PKGS=""
-if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p | grep -q 'libGL\.so\.1'; then
-  APT_PKGS="$APT_PKGS libgl1 libglib2.0-0"
+if command -v ldconfig >/dev/null 2>&1; then
+  ldconfig -p | grep -q 'libGL\.so\.1' || APT_PKGS="$APT_PKGS libgl1 libglib2.0-0"
+  # MediaPipe Tasks (FaceLandmarker) memuat libEGL/libGLESv2 walau berjalan di CPU
+  ldconfig -p | grep -q 'libEGL\.so\.1' || APT_PKGS="$APT_PKGS libegl1"
+  ldconfig -p | grep -q 'libGLESv2\.so\.2' || APT_PKGS="$APT_PKGS libgles2"
 fi
 if [ -n "$PY_INC" ] && [ ! -f "$PY_INC/Python.h" ]; then
   APT_PKGS="$APT_PKGS python3-dev"
