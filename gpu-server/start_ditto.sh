@@ -10,6 +10,7 @@
 #   DITTO_SAMPLING_TIMESTEPS=15     (10-15 untuk latensi rendah; lebih kecil = lebih cepat)
 #   DITTO_MAX_SIZE=1024             (sisi terpanjang video keluaran; 720 jauh lebih cepat)
 #   ENABLE_TUNNEL=true|false        (default: true — ekspos https://xxxx.trycloudflare.com)
+#   SKIP_PIP_INSTALL=true           (lewati pip install saat start; dipakai layanan systemd)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -20,6 +21,7 @@ DITTO_SAMPLING_TIMESTEPS="${DITTO_SAMPLING_TIMESTEPS:-15}"
 DITTO_MAX_SIZE="${DITTO_MAX_SIZE:-1024}"
 PORT="${PORT:-8000}"
 ENABLE_TUNNEL="${ENABLE_TUNNEL:-true}"
+SKIP_PIP_INSTALL="${SKIP_PIP_INSTALL:-false}"
 # TensorRT 8.6.1 butuh cuDNN 8 (libcudnn.so.8), sedangkan PyTorch baru memakai cuDNN 9.
 # Pasang cuDNN 8 terpisah agar tidak mengganggu PyTorch:
 #   pip install --no-deps --target "$HOME/cudnn8" nvidia-cudnn-cu12==8.9.7.29
@@ -62,8 +64,10 @@ if [ -n "$APT_PKGS" ] && command -v apt-get >/dev/null 2>&1; then
     || echo "PERINGATAN: gagal memasang paket; jalankan manual: sudo apt-get install -y$APT_PKGS"
 fi
 
-echo ">>> Memastikan dependensi Python terpasang..."
-pip install -q -r "$SCRIPT_DIR/requirements.txt"
+if [ "$SKIP_PIP_INSTALL" != "true" ]; then
+  echo ">>> Memastikan dependensi Python terpasang..."
+  pip install -q -r "$SCRIPT_DIR/requirements.txt"
+fi
 
 if ! python3 -c "import torch" >/dev/null 2>&1; then
   echo "ERROR: PyTorch tidak ditemukan untuk $(command -v python3) ($(python3 --version 2>&1))."
