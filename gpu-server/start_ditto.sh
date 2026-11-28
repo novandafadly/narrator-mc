@@ -29,8 +29,22 @@ if [ ! -d "$DITTO_DIR" ]; then
   git clone --depth 1 https://github.com/antgroup/ditto-talkinghead.git "$DITTO_DIR"
 fi
 
+# OpenCV (cv2) butuh libGL/libglib di VM Ubuntu polos (mis. GCP Deep Learning VM)
+if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p | grep -q 'libGL\.so\.1'; then
+  echo ">>> Memasang libgl1 + libglib2.0-0 (dibutuhkan OpenCV)..."
+  SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+  $SUDO apt-get update -qq && $SUDO apt-get install -y -qq libgl1 libglib2.0-0 \
+    || echo "PERINGATAN: gagal memasang libgl1; jalankan manual: sudo apt-get install -y libgl1 libglib2.0-0"
+fi
+
 echo ">>> Memastikan dependensi Python terpasang..."
 pip install -q -r "$SCRIPT_DIR/requirements.txt"
+
+if ! python3 -c "import torch" >/dev/null 2>&1; then
+  echo "ERROR: PyTorch tidak ditemukan untuk $(command -v python3) ($(python3 --version 2>&1))."
+  echo "       Pakai interpreter yang punya torch, mis.: PATH=/path/ke/python-dengan-torch/bin:\$PATH $0"
+  exit 1
+fi
 
 CKPT_DIR="$DITTO_DIR/checkpoints"
 if [ ! -d "$CKPT_DIR/ditto_pytorch" ] && [ ! -d "$CKPT_DIR/ditto_trt_Ampere_Plus" ]; then
@@ -50,17 +64,25 @@ PY
 fi
 
 if [ "$ENABLE_TUNNEL" = "true" ]; then
-  if ! command -v cloudflared >/dev/null 2>&1; then
-    echo ">>> Mengunduh cloudflared..."
-    curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
-      -o /usr/local/bin/cloudflared || curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$SCRIPT_DIR/cloudflared"
-    chmod +x /usr/local/bin/cloudflared 2>/dev/null || chmod +x "$SCRIPT_DIR/cloudflared"
+  CF_BIN="$(command -v cloudflared || true)"
+  if [ -z "$CF_BIN" ] && [ -x "$SCRIPT_DIR/cloudflared" ]; then
+    CF_BIN="$SCRIPT_DIR/cloudflared"
   fi
-  CF_BIN="$(command -v cloudflared || echo "$SCRIPT_DIR/cloudflared")"
+  if [ -z "$CF_BIN" ]; then
+    echo ">>> Mengunduh cloudflared ke $SCRIPT_DIR/cloudflared ..."
+    curl -fL --retry 3 -o "$SCRIPT_DIR/cloudflared.tmp" \
+      https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+    chmod +x "$SCRIPT_DIR/cloudflared.tmp"
+    mv -f "$SCRIPT_DIR/cloudflared.tmp" "$SCRIPT_DIR/cloudflared"
+    CF_BIN="$SCRIPT_DIR/cloudflared"
+  fi
+  # Matikan tunnel lama dari run sebelumnya (mis. setelah server crash)
+  pkill -f "cloudflared tunnel --url http://127.0.0.1:$PORT" 2>/dev/null || true
+  rm -f /tmp/nara_cloudflared.log
   echo ">>> Menjalankan Cloudflare Tunnel ke http://127.0.0.1:$PORT ..."
   "$CF_BIN" tunnel --url "http://127.0.0.1:$PORT" --no-autoupdate > /tmp/nara_cloudflared.log 2>&1 &
   CF_PID=$!
-  trap 'kill $CF_PID 2>/dev/null || true' EXIT
+  trap 'kill $CF_PID 2>/dev/null || true' EXIT INT TERM
 
   for _ in $(seq 1 25); do
     URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/nara_cloudflared.log | head -1 || true)"
@@ -76,7 +98,8 @@ if [ "$ENABLE_TUNNEL" = "true" ]; then
   done
 fi
 
-exec python3 "$SCRIPT_DIR/ditto_server.py" \
+# Tanpa `exec` agar trap di atas tetap mematikan tunnel saat server berhenti/crash
+python3 "$SCRIPT_DIR/ditto_server.py" \
   --ditto-dir "$DITTO_DIR" \
   --source-image "$SOURCE_IMAGE" \
   --backend "$DITTO_BACKEND" \
