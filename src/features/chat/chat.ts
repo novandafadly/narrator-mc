@@ -35,6 +35,7 @@ import { edgeTTS } from "@/features/edgeTTS/edgeTTS";
 import { speakWithBrowserTTS, stopBrowserTTS } from "@/features/browserTTS/browserTTS";
 import { VideoAvatarController } from "@/features/videoAvatar/videoAvatarController";
 import { videoAvatarController } from "@/features/videoAvatar/videoAvatarContext";
+import { splitForVideoAvatar } from "@/features/videoAvatar/splitSpeech";
 import { stageSync } from "@/features/stageSync/stageSync";
 
 import { AmicaLife } from "@/features/amicaLife/amicaLife";
@@ -231,26 +232,47 @@ export class Chat {
         // Dispatch each sentence to POST /speak in parallel and play sequentially in processSpeakJobs().
         if (this.videoAvatar.isActive() && config("tts_muted") !== "true") {
           const text = cleanTalk({ ...ttsJob.screenplay.talk }).message.trim();
-          const videoPromise = text
-            ? this.videoAvatar
-                .fetchSpeakVideo(text, {
-                  emotion: ttsJob.screenplay.expression,
-                })
-                .catch((err) => {
+          // Long sentences are split at clause boundaries so the first chunk renders fast.
+          const chunks = splitForVideoAvatar(text);
+          if (chunks.length === 0) {
+            this.speakJobs.enqueue({
+              audioBuffer: null,
+              videoPromise: Promise.resolve(null),
+              screenplay: ttsJob.screenplay,
+              streamIdx: ttsJob.streamIdx,
+            });
+            continue;
+          }
+          const tagPrefix = (ttsJob.screenplay.text.match(/^\s*\[[^\]]*\]\s*/) || [""])[0];
+          chunks.forEach((chunk, i) => {
+            const videoPromise = this.videoAvatar
+              .fetchSpeakVideo(chunk, {
+                emotion: ttsJob.screenplay.expression,
+              })
+              .catch((err) => {
                 console.error("Video Avatar /speak error:", err);
                 this.alert?.error(
                   "Server Video Avatar gagal merespons",
                   `${err?.message || err}. Gunakan tombol "Pindah ke Mode 3D VRM (Cadangan)" jika perlu.`,
                 );
                 return null;
-              })
-            : Promise.resolve(null);
+              });
 
-          this.speakJobs.enqueue({
-            audioBuffer: null,
-            videoPromise,
-            screenplay: ttsJob.screenplay,
-            streamIdx: ttsJob.streamIdx,
+            const screenplay: Screenplay =
+              chunks.length === 1
+                ? ttsJob.screenplay
+                : {
+                    ...ttsJob.screenplay,
+                    talk: { ...ttsJob.screenplay.talk, message: chunk },
+                    text: i === 0 ? `${tagPrefix}${chunk}` : chunk,
+                  };
+
+            this.speakJobs.enqueue({
+              audioBuffer: null,
+              videoPromise,
+              screenplay,
+              streamIdx: ttsJob.streamIdx,
+            });
           });
           continue;
         }

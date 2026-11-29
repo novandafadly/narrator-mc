@@ -108,7 +108,7 @@ cd ~/narrator-mc && git pull && cd gpu-server
 ./setup_gcp_autostart.sh
 ```
 
-Skrip memasang layanan systemd `nara-ditto` (menjalankan `start_ditto.sh` dengan `DITTO_BACKEND=trt`, `DITTO_MAX_SIZE=720`, `DITTO_SAMPLING_TIMESTEPS=10`) dan Caddy sebagai HTTPS reverse proxy di `https://<ip-dengan-strip>.sslip.io`. URL tetapnya dicetak di akhir dan disimpan di `~/nara_url.txt`.
+Skrip memasang layanan systemd `nara-ditto` (menjalankan `start_ditto.sh` dengan `DITTO_BACKEND=trt`, `DITTO_MAX_SIZE=1024`, `DITTO_SAMPLING_TIMESTEPS=15`) dan Caddy sebagai HTTPS reverse proxy di `https://<ip-dengan-strip>.sslip.io`. URL tetapnya dicetak di akhir dan disimpan di `~/nara_url.txt`.
 
 ### Langkah 3 — Tempel URL sekali di narrator-mc
 

@@ -10,8 +10,8 @@
 #   ./setup_gcp_autostart.sh
 #
 # Opsional (env):
-#   SOURCE_IMAGE=~/nara_hijab-hd.jpg   DITTO_BACKEND=trt   DITTO_MAX_SIZE=720
-#   DITTO_SAMPLING_TIMESTEPS=10        PORT=8000
+#   SOURCE_IMAGE=~/nara_hijab-hd.jpg   DITTO_BACKEND=trt   DITTO_MAX_SIZE=1024
+#   DITTO_SAMPLING_TIMESTEPS=15        PORT=8000
 #   EXTERNAL_IP=1.2.3.4                (default: dibaca dari metadata server GCP)
 #   NARA_HOSTNAME=nara.contoh.com      (default: <ip-dengan-strip>.sslip.io)
 #   DRY_RUN=true                       (hanya tampilkan file yang akan dibuat)
@@ -22,8 +22,8 @@ RUN_USER="${SUDO_USER:-$(id -un)}"
 RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 SOURCE_IMAGE="${SOURCE_IMAGE:-$RUN_HOME/nara_hijab-hd.jpg}"
 DITTO_BACKEND="${DITTO_BACKEND:-trt}"
-DITTO_MAX_SIZE="${DITTO_MAX_SIZE:-720}"
-DITTO_SAMPLING_TIMESTEPS="${DITTO_SAMPLING_TIMESTEPS:-10}"
+DITTO_MAX_SIZE="${DITTO_MAX_SIZE:-1024}"
+DITTO_SAMPLING_TIMESTEPS="${DITTO_SAMPLING_TIMESTEPS:-15}"
 PORT="${PORT:-8000}"
 DRY_RUN="${DRY_RUN:-false}"
 SERVICE_NAME="nara-ditto"
