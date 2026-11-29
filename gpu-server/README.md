@@ -157,6 +157,35 @@ echo 'export ELEVENLABS_VOICE_ID=VOICE_ID_ANDA' >> /workspace/.nara_env
 
 Lalu `source /workspace/.nara_env` sebelum menjalankan `start_ditto.sh`.
 
+### Menyalakan di Runpod dengan satu perintah
+
+Setelah pod Start (atau pindah mesin), cukup jalankan ini di terminal web pod:
+
+```bash
+bash /workspace/narrator-mc/gpu-server/runpod_start.sh
+```
+
+Skrip ini memasang `tmux` + `ffmpeg`, menjalankan server di sesi tmux `nara`,
+menunggu `/health` siap, lalu mencetak alamat server
+`https://<POD_ID>-8000.proxy.runpod.net`. Lihat log dengan `tmux attach -t nara`
+(keluar tanpa mematikan server: `Ctrl+B` lalu `D`). Nilai bawaan: `SOURCE_IMAGE=/workspace/nara_hijab-hd.jpg`,
+`DITTO_MAX_SIZE=1920`, `DITTO_SAMPLING_TIMESTEPS=15`, backend TensorRT. Semuanya bisa
+ditimpa lewat `/workspace/.nara_env`.
+
+Supaya web tersambung sendiri tanpa menempelkan alamat, tambahkan URL pendaftaran dan
+token (sama dengan `DITTO_REGISTER_TOKEN` di `deploy/.env`) ke `/workspace/.nara_env`.
+Token diketik tanpa tampil di layar:
+
+```bash
+echo 'export NARA_REGISTER_URL=https://SITE_ADDRESS_ANDA/ditto-url' >> /workspace/.nara_env
+```
+
+```bash
+read -rsp "Register token: " T && printf 'export NARA_REGISTER_TOKEN=%s\n' "$T" >> /workspace/.nara_env && unset T && chmod 600 /workspace/.nara_env
+```
+
+Skrip lalu mendaftarkan alamat pod ke web, dan mengulanginya setiap 5 menit.
+
 ---
 
 ## Catatan latensi

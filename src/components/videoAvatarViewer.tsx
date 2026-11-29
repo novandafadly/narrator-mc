@@ -5,8 +5,10 @@ import {
   VideoAvatarState,
   buildIdleUrl,
   buildPosterUrl,
+  fetchRegisteredServerUrl,
   normalizeVideoAvatarUrl,
 } from "@/features/videoAvatar/videoAvatarController";
+import { buildPrefetchPlan } from "@/features/videoAvatar/videoPlan";
 import { VideoAvatarContext } from "@/features/videoAvatar/videoAvatarContext";
 import { stageSync } from "@/features/stageSync/stageSync";
 import { config, updateConfig } from "@/utils/config";
@@ -279,37 +281,72 @@ export default function VideoAvatarViewer({
     };
   }, [avatarCtrl, playBlob, stopPlayback]);
 
-  // Run initial health check if URL is already set (operator view only)
+  const [fillersOn, setFillersOn] = useState(() => config("video_avatar_fillers") !== "false");
+
+  // Saves the URL, checks /health, refreshes idle assets and pre-renders fillers + MC segments.
+  const connectToServer = useCallback(
+    async (rawUrl: string) => {
+      const normalized = normalizeVideoAvatarUrl(rawUrl);
+      setUrlInput(normalized || rawUrl.trim());
+      const changed = normalized !== normalizeVideoAvatarUrl(config("video_avatar_url"));
+      await updateConfig("video_avatar_url", normalized);
+      if (normalized) {
+        await updateConfig("video_avatar_enabled", "true");
+      }
+
+      setCheckingHealth(true);
+      try {
+        const healthRes = await avatarCtrl.checkHealth(normalized);
+        const remoteAssets =
+          normalized && healthRes.ok && healthRes.hasIdle
+            ? {
+                idleUrl: `${buildIdleUrl(normalized)}?v=${healthRes.checkedAt}`,
+                posterUrl: `${buildPosterUrl(normalized)}?v=${healthRes.checkedAt}`,
+              }
+            : undefined;
+        onServerUrlChanged?.(normalized, remoteAssets);
+        if (normalized && healthRes.ok) {
+          if (changed) avatarCtrl.resetClipCache();
+          void avatarCtrl.prefetchClips(buildPrefetchPlan(), normalized);
+        }
+      } finally {
+        setCheckingHealth(false);
+      }
+    },
+    [avatarCtrl, onServerUrlChanged],
+  );
+
+  // Operator view: use the URL the GPU pod registered with the web server (auto-connect),
+  // falling back to the saved one; re-check every 30 s so a migrated pod is picked up.
   useEffect(() => {
     if (!showOperatorPanel) return;
-    const saved = normalizeVideoAvatarUrl(config("video_avatar_url"));
-    if (saved) {
-      avatarCtrl.checkHealth(saved);
-    }
-  }, [avatarCtrl, showOperatorPanel]);
+    let cancelled = false;
+    const sync = async (initial: boolean) => {
+      const registered = await fetchRegisteredServerUrl();
+      if (cancelled) return;
+      const saved = normalizeVideoAvatarUrl(config("video_avatar_url"));
+      if (registered && registered !== saved) {
+        await connectToServer(registered);
+      } else if (initial && saved) {
+        await connectToServer(saved);
+      }
+    };
+    void sync(true);
+    const timer = setInterval(() => void sync(false), 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [showOperatorPanel, connectToServer]);
 
   const handleSaveAndCheck = async () => {
-    const normalized = normalizeVideoAvatarUrl(urlInput);
-    setUrlInput(normalized || urlInput.trim());
-    await updateConfig("video_avatar_url", normalized);
-    if (normalized) {
-      await updateConfig("video_avatar_enabled", "true");
-    }
+    await connectToServer(urlInput);
+  };
 
-    setCheckingHealth(true);
-    try {
-      const healthRes = await avatarCtrl.checkHealth(normalized);
-      const remoteAssets =
-        normalized && healthRes.ok && healthRes.hasIdle
-          ? {
-              idleUrl: `${buildIdleUrl(normalized)}?v=${healthRes.checkedAt}`,
-              posterUrl: `${buildPosterUrl(normalized)}?v=${healthRes.checkedAt}`,
-            }
-          : undefined;
-      onServerUrlChanged?.(normalized, remoteAssets);
-    } finally {
-      setCheckingHealth(false);
-    }
+  const handleToggleFillers = async () => {
+    const next = !fillersOn;
+    setFillersOn(next);
+    await updateConfig("video_avatar_fillers", next ? "true" : "false");
   };
 
   const handleTestSpeak = async () => {
@@ -502,6 +539,24 @@ export default function VideoAvatarViewer({
                     ) : (
                       <span>Gagal: {health.error || "Server tidak merespons"}</span>
                     )}
+                  </div>
+                )}
+
+                {health?.ok && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span>
+                      Klip siap putar: {avatarState.cachedClips}
+                      {avatarState.prefetching ? " (menyiapkan…)" : ""}
+                    </span>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={fillersOn}
+                        onChange={handleToggleFillers}
+                        className="h-3.5 w-3.5"
+                      />
+                      <span>Klip pengisi</span>
+                    </label>
                   </div>
                 )}
 

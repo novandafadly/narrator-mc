@@ -857,6 +857,15 @@ def create_app(engine: Any) -> Any:
         expose_headers=["X-TTS-Ms", "X-TTS-Provider", "X-Ditto-Ms", "X-Mux-Ms", "X-Total-Ms", "X-Engine"],
     )
 
+    @app.get("/")
+    async def root() -> Dict[str, Any]:
+        return {
+            "service": "Nara Ditto TalkingHead server",
+            "status": "ok",
+            "health": "/health",
+            "hint": "Tempel alamat ini (tanpa /health) di Panel Operator narrator-mc.",
+        }
+
     @app.get("/health")
     async def health() -> Dict[str, Any]:
         return {

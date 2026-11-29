@@ -23,6 +23,9 @@ services:
         WHISPER_MODEL: ${WHISPER_MODEL:-whisper-large-v3-turbo}
         VRM_URL: ${VRM_URL:-/avatar/model.glb}
     restart: unless-stopped
+    environment:
+      # Token rahasia untuk pod GPU mendaftarkan alamat server Video Avatar (/ditto-url).
+      DITTO_REGISTER_TOKEN: ${DITTO_REGISTER_TOKEN:-}
     expose:
       - "3000"
 

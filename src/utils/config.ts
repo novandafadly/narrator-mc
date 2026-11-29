@@ -68,6 +68,8 @@ export const defaults = {
   video_avatar_idle_url: process.env.NEXT_PUBLIC_VIDEO_AVATAR_IDLE_URL ?? '/avatar/nara_idle.mp4',
   video_avatar_poster_url: process.env.NEXT_PUBLIC_VIDEO_AVATAR_POSTER_URL ?? '/avatar/nara_poster.jpg',
   video_avatar_voice: process.env.NEXT_PUBLIC_VIDEO_AVATAR_VOICE ?? 'id-ID-GadisNeural',
+  // Short pre-rendered filler clips ("Hmm, pertanyaan bagus.") played while an answer renders.
+  video_avatar_fillers: process.env.NEXT_PUBLIC_VIDEO_AVATAR_FILLERS ?? 'true',
   // Nara: TTS cadangan Bahasa Indonesia (id-ID-GadisNeural) untuk mode 3D VRM
   edge_tts_url: process.env.NEXT_PUBLIC_EDGE_TTS_URL ?? '/tts',
   edge_tts_voice: process.env.NEXT_PUBLIC_EDGE_TTS_VOICE ?? 'id-ID-GadisNeural',
