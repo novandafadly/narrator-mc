@@ -6,6 +6,11 @@ import clsx from "clsx";
 import { useMicVAD } from "@ricky0123/vad-react"
 import { IconButton } from "./iconButton";
 import { QuickSegmentsBar } from "./quickSegmentsBar";
+import {
+  READY_SEGMENTS,
+  getNextSegmentIndex,
+  markSegmentPlayed,
+} from "@/features/segments/segmentCursor";
 import { useTranscriber } from "@/hooks/useTranscriber";
 import { cleanTranscript, cleanFromPunctuation, cleanFromWakeWord } from "@/utils/stringProcessing";
 import { hasOnScreenKeyboard } from "@/utils/hasOnScreenKeyboard";
@@ -67,6 +72,10 @@ export default function MessageInput({
   const speechTranscriptRef = useRef<string>("");
   const speechSentRef = useRef<boolean>(false);
   const pttActiveRef = useRef<boolean>(false);
+  const pttPressedAtRef = useRef<number>(0);
+  // True when the mic was opened with a single tap: close it again after one utterance.
+  const vadAutoCloseRef = useRef<boolean>(false);
+  const vadRef = useRef<ReturnType<typeof useMicVAD> | null>(null);
   const [isBrowserListening, setIsBrowserListening] = useState(false);
 
   const sttBackend = config("stt_backend");
@@ -83,6 +92,10 @@ export default function MessageInput({
     },
     onSpeechEnd: (audio: Float32Array) => {
       console.debug('vad', 'on_speech_end');
+      if (vadAutoCloseRef.current) {
+        vadAutoCloseRef.current = false;
+        vadRef.current?.pause();
+      }
       console.timeEnd('performance_speech');
       console.time('performance_transcribe');
       (window as any).chatvrm_latency_tracker = {
@@ -146,6 +159,8 @@ export default function MessageInput({
       }
     },
   });
+
+  vadRef.current = vad;
 
   if (vad.errored) {
     console.error('vad error', vad.errored);
@@ -329,18 +344,6 @@ export default function MessageInput({
     }
   }, [alert, bot, handleTranscriptionResult, setUserMessage]);
 
-  const toggleMicrophone = useCallback(() => {
-    if (useBrowserSpeech) {
-      if (isBrowserListening) {
-        stopBrowserSpeech(false);
-      } else {
-        startBrowserSpeech();
-      }
-      return;
-    }
-    vad.toggle();
-  }, [isBrowserListening, startBrowserSpeech, stopBrowserSpeech, useBrowserSpeech, vad]);
-
   const handleStopAll = useCallback(() => {
     stopBrowserSpeech(true);
     if (vad.listening) {
@@ -362,46 +365,87 @@ export default function MessageInput({
     };
   }, []);
 
-  // Operator keyboard shortcuts:
-  // - Escape: instant emergency Stop
-  // - Hold Space (outside inputs): Push-to-Talk
+  // Opens the mic for one question; it closes by itself when the speaker goes quiet.
+  // Pressing again while listening closes it now and sends what was heard.
+  const tapMicrophone = useCallback(() => {
+    if (config("chatbot_backend") === "moshi") return;
+    if (useBrowserSpeech) {
+      if (isBrowserListening) stopBrowserSpeech(false);
+      else startBrowserSpeech();
+      return;
+    }
+    if (vad.loading || vad.errored) return;
+    if (vad.listening) {
+      vadAutoCloseRef.current = false;
+      vad.pause();
+    } else {
+      bot.interrupt();
+      vadAutoCloseRef.current = true;
+      vad.start();
+    }
+  }, [bot, isBrowserListening, startBrowserSpeech, stopBrowserSpeech, useBrowserSpeech, vad]);
+
+  const playNextSegment = useCallback(() => {
+    const index = getNextSegmentIndex();
+    const seg = READY_SEGMENTS[index];
+    if (!seg) return;
+    markSegmentPlayed(index);
+    bot.speakDirect(seg.text, { audioUrl: seg.audioUrl });
+  }, [bot]);
+
+  // Operator keyboard and presentation-clicker shortcuts (ignored while typing):
+  // - Space or PageUp / "b" / "." (clicker): tap to open the mic for one question.
+  //   Holding Space works as push-to-talk: the mic closes on release.
+  // - PageDown / ArrowRight (clicker "next"): play the next MC segment.
+  // - Escape: instant emergency Stop.
   useEffect(() => {
+    const MIC_KEYS = new Set(["PageUp", "b", "B", "."]);
+    const NEXT_KEYS = new Set(["PageDown", "ArrowRight"]);
+    const HOLD_MS = 500;
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         handleStopAll();
         return;
       }
-      if (
-        e.code === "Space" &&
-        !e.repeat &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.metaKey &&
-        !isEditableElement(e.target) &&
-        config("chatbot_backend") !== "moshi"
-      ) {
+      if (e.ctrlKey || e.altKey || e.metaKey || isEditableElement(e.target)) return;
+
+      if (NEXT_KEYS.has(e.key)) {
         e.preventDefault();
-        pttActiveRef.current = true;
-        if (useBrowserSpeech) {
-          if (!isBrowserListening) startBrowserSpeech();
-        } else if (!vad.listening && !vad.loading && !vad.errored) {
-          bot.interrupt();
-          vad.start();
-        }
+        if (!e.repeat) playNextSegment();
+        return;
+      }
+      if (MIC_KEYS.has(e.key)) {
+        e.preventDefault();
+        if (!e.repeat) tapMicrophone();
+        return;
+      }
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (e.repeat) return;
+        pttActiveRef.current = !isListeningNow();
+        pttPressedAtRef.current = Date.now();
+        tapMicrophone();
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space" && pttActiveRef.current) {
-        e.preventDefault();
-        pttActiveRef.current = false;
-        if (useBrowserSpeech) {
-          stopBrowserSpeech(false);
-        } else if (vad.listening) {
-          vad.pause();
-        }
+      if (e.code !== "Space" || !pttActiveRef.current) return;
+      e.preventDefault();
+      pttActiveRef.current = false;
+      // Short tap: keep listening until the speaker goes quiet. Long hold: close on release.
+      if (Date.now() - pttPressedAtRef.current < HOLD_MS) return;
+      if (useBrowserSpeech) {
+        stopBrowserSpeech(false);
+      } else if (vad.listening) {
+        vadAutoCloseRef.current = false;
+        vad.pause();
       }
     };
+
+    function isListeningNow() {
+      return useBrowserSpeech ? isBrowserListening : vad.listening;
+    }
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -410,11 +454,11 @@ export default function MessageInput({
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [
-    bot,
     handleStopAll,
     isBrowserListening,
-    startBrowserSpeech,
+    playNextSegment,
     stopBrowserSpeech,
+    tapMicrophone,
     useBrowserSpeech,
     vad,
   ]);
@@ -503,10 +547,10 @@ export default function MessageInput({
                   )}
                   isProcessing={!useBrowserSpeech && vad.userSpeaking}
                   disabled={micDisabled}
-                  onClick={toggleMicrophone}
+                  onClick={tapMicrophone}
                   title={
                     useBrowserSpeech
-                      ? "Mikrofon Web Speech API (id-ID) — atau tahan tombol Spasi (Push-to-Talk)"
+                      ? "Mikrofon (id-ID). Tekan Spasi / PageUp di clicker sekali; mic tertutup sendiri saat penanya diam"
                       : `Mikrofon STT (${sttBackend}) — atau tahan tombol Spasi`
                   }
                 />
@@ -521,7 +565,7 @@ export default function MessageInput({
                   ? "Disabled in moshi chatbot"
                   : isListening
                     ? "Mendengarkan Bahasa Indonesia (id-ID)..."
-                    : "Tulis pesan untuk Nara, atau tekan Mic / tahan Spasi..."
+                    : "Ketik pesan, atau tekan Spasi / PageUp untuk bertanya lewat mic..."
               }
               onChange={handleInputChange}
               onKeyDown={(e) => {
@@ -579,7 +623,7 @@ export default function MessageInput({
               STT: {useBrowserSpeech ? "Web Speech (id-ID)" : sttBackend}
               {isListening ? " · ● Merekam..." : ""}
             </span>
-            <span>Tahan Spasi: Push-to-Talk · Esc: Stop suara</span>
+            <span>Spasi/PageUp: mic · PageDown: segmen berikutnya · Esc: stop</span>
           </div>
         </div>
       </div>

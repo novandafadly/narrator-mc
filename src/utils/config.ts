@@ -70,6 +70,7 @@ export const defaults = {
   video_avatar_voice: process.env.NEXT_PUBLIC_VIDEO_AVATAR_VOICE ?? 'id-ID-GadisNeural',
   // Short pre-rendered filler clips ("Hmm, pertanyaan bagus.") played while an answer renders.
   video_avatar_fillers: process.env.NEXT_PUBLIC_VIDEO_AVATAR_FILLERS ?? 'true',
+  event_mode: process.env.NEXT_PUBLIC_EVENT_MODE ?? 'false',
   // Nara: TTS cadangan Bahasa Indonesia (id-ID-GadisNeural) untuk mode 3D VRM
   edge_tts_url: process.env.NEXT_PUBLIC_EDGE_TTS_URL ?? '/tts',
   edge_tts_voice: process.env.NEXT_PUBLIC_EDGE_TTS_VOICE ?? 'id-ID-GadisNeural',

@@ -28,6 +28,7 @@ import {
   WrenchScrewdriverIcon,
   SignalIcon,
   AcademicCapIcon,
+  PresentationChartBarIcon,
 } from "@heroicons/react/24/outline";
 import { IconBrain } from '@tabler/icons-react';
 
@@ -148,6 +149,9 @@ export default function Home() {
   const [showArbiusIntroduction, setShowArbiusIntroduction] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showChatLog, setShowChatLog] = useState(false);
+  // Event mode: hides the Amica menus and chat log so the operator screen only shows Nara,
+  // the segment bar, the mic and Stop.
+  const [eventMode, setEventMode] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
   const [showChatMode, setShowChatMode] = useState(false);
   const [showSubconciousText, setShowSubconciousText] = useState(false);
@@ -179,6 +183,7 @@ export default function Home() {
     setVideoAvatarEnabled(config("video_avatar_enabled") === "true");
     setStageShowSubtitles(config("stage_show_subtitles") !== "false");
     setStageAudioOnProjector(config("stage_audio_on_projector") === "true");
+    setEventMode(config("event_mode") === "true");
 
     setShowArbiusIntroduction(config("show_arbius_introduction") === 'true');
 
@@ -428,6 +433,19 @@ export default function Home() {
     handleChatLogs(chatLog);
   }, [chatLog]);
 
+  const toggleEventMode = () => {
+    setEventMode((prev) => {
+      const next = !prev;
+      updateConfig("event_mode", next ? "true" : "false");
+      if (next) {
+        setShowChatLog(false);
+        setShowChatMode(false);
+        setShowSubconciousText(false);
+      }
+      return next;
+    });
+  };
+
   // this exists to prevent build errors with ssr
   useEffect(() => setShowContent(true), []);
   if (!showContent) return <></>;
@@ -589,10 +607,29 @@ export default function Home() {
         isChatSpeaking={chatSpeaking}
       />
 
+      {eventMode && (
+        <button
+          type="button"
+          onClick={toggleEventMode}
+          title="Keluar dari Mode Acara (menampilkan lagi menu dan pengaturan)"
+          className="absolute z-10 m-2 rounded-full border border-white/15 bg-slate-900/60 px-3 py-1 text-[11px] font-semibold text-slate-300 backdrop-blur-md hover:bg-slate-800/90 hover:text-white"
+        >
+          Mode Acara · keluar
+        </button>
+      )}
+
       {/* main menu */}
+      {!eventMode && (
       <div className="absolute z-10 m-2">
         <div className="grid grid-flow-col gap-[8px] place-content-end mt-2 bg-slate-800/40 rounded-md backdrop-blur-md shadow-sm">
           <div className='flex flex-col justify-center items-center p-1 space-y-3'>
+            <MenuButton
+              large={isVRHeadset}
+              icon={PresentationChartBarIcon}
+              onClick={toggleEventMode}
+              label="Mode Acara: sembunyikan menu"
+            />
+
             <MenuButton
               large={isVRHeadset}
               icon={WrenchScrewdriverIcon}
@@ -736,8 +773,9 @@ export default function Home() {
           </div>
         </div>    
       </div>
+      )}
 
-      {showChatLog && <ChatLog messages={chatLog} />}
+      {showChatLog && !eventMode && <ChatLog messages={chatLog} />}
 
       {/* Normal chat text */}
       {!showSubconciousText && ! showChatLog && ! showChatMode && (
