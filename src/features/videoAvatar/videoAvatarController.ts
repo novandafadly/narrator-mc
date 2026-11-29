@@ -1,5 +1,6 @@
 import { config } from "@/utils/config";
 import { PlannedClip, VideoClipCache } from "./videoPlan";
+import { getLastProfile, loadProfileClips, saveClip, setLastProfile } from "./clipStore";
 
 export interface VideoAvatarHealth {
   ok: boolean;
@@ -8,6 +9,8 @@ export interface VideoAvatarHealth {
   avatar?: string;
   gpu?: string;
   hasIdle?: boolean;
+  /** Fingerprint of photo + voice + video settings; clips are saved per profile. */
+  clipProfile?: string;
   latencyMs?: number;
   error?: string;
   checkedAt: number;
@@ -112,6 +115,7 @@ export class VideoAvatarController {
   };
   public readonly clipCache = new VideoClipCache();
   private prefetchGen = 0;
+  private clipProfile = "";
 
   public getState(): VideoAvatarState {
     return { ...this.state };
@@ -207,6 +211,7 @@ export class VideoAvatarController {
         avatar: data?.avatar,
         gpu: data?.gpu,
         hasIdle: Boolean(data?.has_idle),
+        clipProfile: typeof data?.clip_profile === "string" ? data.clip_profile : undefined,
         latencyMs,
         error: ok ? undefined : `Status server tidak siap: ${String(data?.status)}`,
         checkedAt: Date.now(),
@@ -361,6 +366,7 @@ export class VideoAvatarController {
           });
           if (blob && gen === this.prefetchGen) {
             this.clipCache.set(item.text, item.emotion, blob);
+            if (this.clipProfile) void saveClip(this.clipProfile, item.text, item.emotion, blob);
             this.patchState({ cachedClips: this.clipCache.size });
           }
         } catch (err) {
@@ -380,6 +386,27 @@ export class VideoAvatarController {
     this.prefetchGen++;
     this.clipCache.clear();
     this.patchState({ prefetching: false, cachedClips: 0 });
+  }
+
+  /**
+   * Switches the clip cache to `profile` (from /health): restores the clips saved in this
+   * browser for it, so they play after a reload or while the GPU server is down.
+   * A different profile (new photo or voice) starts empty.
+   */
+  public async useClipProfile(profile: string): Promise<void> {
+    if (!profile || profile === this.clipProfile) return;
+    this.resetClipCache();
+    this.clipProfile = profile;
+    setLastProfile(profile);
+    const saved = await loadProfileClips(profile);
+    if (this.clipProfile !== profile) return;
+    saved.forEach((blob, key) => this.clipCache.setByKey(key, blob));
+    this.patchState({ cachedClips: this.clipCache.size });
+  }
+
+  /** Restores the clips of the last profile used in this browser (no server needed). */
+  public async restoreSavedClips(): Promise<void> {
+    await this.useClipProfile(getLastProfile());
   }
 
   /**

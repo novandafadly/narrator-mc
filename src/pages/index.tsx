@@ -58,6 +58,7 @@ import { ChatContext } from "@/features/chat/chatContext";
 import { AlertContext } from "@/features/alert/alertContext";
 
 import { config, updateConfig } from '@/utils/config';
+import { useScreenWakeLock } from "@/hooks/useScreenWakeLock";
 import { isTauri } from '@/utils/isTauri';
 import { langs } from '@/i18n/langs';
 import { VrmStoreProvider } from "@/features/vrmStore/vrmStoreContext";
@@ -152,6 +153,8 @@ export default function Home() {
   // Event mode: hides the Amica menus and chat log so the operator screen only shows Nara,
   // the segment bar, the mic and Stop.
   const [eventMode, setEventMode] = useState(false);
+  // Operator laptop must not dim or sleep during the show.
+  useScreenWakeLock();
   const [showDebug, setShowDebug] = useState(false);
   const [showChatMode, setShowChatMode] = useState(false);
   const [showSubconciousText, setShowSubconciousText] = useState(false);

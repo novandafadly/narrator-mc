@@ -288,7 +288,6 @@ export default function VideoAvatarViewer({
     async (rawUrl: string) => {
       const normalized = normalizeVideoAvatarUrl(rawUrl);
       setUrlInput(normalized || rawUrl.trim());
-      const changed = normalized !== normalizeVideoAvatarUrl(config("video_avatar_url"));
       await updateConfig("video_avatar_url", normalized);
       if (normalized) {
         await updateConfig("video_avatar_enabled", "true");
@@ -306,7 +305,9 @@ export default function VideoAvatarViewer({
             : undefined;
         onServerUrlChanged?.(normalized, remoteAssets);
         if (normalized && healthRes.ok) {
-          if (changed) avatarCtrl.resetClipCache();
+          // Clips are kept per photo + voice profile, so a new pod with the same setup
+          // reuses them; servers without a profile fall back to one per URL.
+          await avatarCtrl.useClipProfile(healthRes.clipProfile || `url:${normalized}`);
           void avatarCtrl.prefetchClips(buildPrefetchPlan(), normalized);
         }
       } finally {
@@ -321,6 +322,8 @@ export default function VideoAvatarViewer({
   useEffect(() => {
     if (!showOperatorPanel) return;
     let cancelled = false;
+    // Clips saved in this browser play right away, even before (or without) the GPU server.
+    void avatarCtrl.restoreSavedClips();
     const sync = async (initial: boolean) => {
       const registered = await fetchRegisteredServerUrl();
       if (cancelled) return;
@@ -337,7 +340,7 @@ export default function VideoAvatarViewer({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [showOperatorPanel, connectToServer]);
+  }, [showOperatorPanel, connectToServer, avatarCtrl]);
 
   const handleSaveAndCheck = async () => {
     await connectToServer(urlInput);

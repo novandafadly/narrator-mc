@@ -72,7 +72,11 @@ export class VideoClipCache {
   }
 
   set(text: string, emotion: string | undefined, blob: Blob): void {
-    const key = clipKey(text, emotion);
+    this.setByKey(clipKey(text, emotion), blob);
+  }
+
+  /** Adds a clip under a key built with clipKey() (used when restoring saved clips). */
+  setByKey(key: string, blob: Blob): void {
     this.clips.delete(key);
     this.clips.set(key, blob);
     while (this.clips.size > this.maxClips) {

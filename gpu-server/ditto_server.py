@@ -21,6 +21,8 @@ Optimizations for <3s response latency:
 
 import argparse
 import asyncio
+import hashlib
+import json
 import logging
 import math
 import os
@@ -343,6 +345,37 @@ def elevenlabs_config() -> Optional[Dict[str, Any]]:
         settings.setdefault("use_speaker_boost", True)
         cfg["voice_settings"] = settings
     return cfg
+
+
+def clip_profile(engine: Any) -> str:
+    """
+    Short fingerprint of everything that changes how a clip looks or sounds: the source photo,
+    output size, sampling steps, voice and encoder settings. The web app keeps pre-rendered
+    clips per profile, so a new pod with the same setup reuses them and a new voice or photo
+    does not. The API key is never part of it.
+    """
+    image_digest = ""
+    source = getattr(engine, "source_image", None)
+    try:
+        if source is not None and Path(source).exists():
+            image_digest = hashlib.sha1(Path(source).read_bytes()).hexdigest()
+    except OSError:
+        image_digest = str(source)
+    el = elevenlabs_config() or {}
+    parts = {
+        "image": image_digest,
+        "max_size": getattr(engine, "max_size", None),
+        "steps": getattr(engine, "sampling_timesteps", None),
+        "tts": "elevenlabs" if el else "edge-tts",
+        "edge_voice": DEFAULT_VOICE,
+        "voice_id": el.get("voice_id", ""),
+        "model_id": el.get("model_id", ""),
+        "language_code": el.get("language_code", ""),
+        "voice_settings": el.get("voice_settings", {}),
+        "x264_preset": os.environ.get("DITTO_X264_PRESET", "veryfast"),
+        "x264_crf": os.environ.get("DITTO_X264_CRF", "23"),
+    }
+    return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def elevenlabs_timeout() -> float:
@@ -848,6 +881,7 @@ def create_app(engine: Any) -> Any:
 
     app = FastAPI(title="Nara Ditto TalkingHead Server", version="1.0.0")
     streams = StreamTracker()
+    profile = clip_profile(engine)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -877,6 +911,7 @@ def create_app(engine: Any) -> Any:
             "source_cached": len(engine.source_cache) > 0,
             "has_idle": engine.idle_video_path.exists(),
             "tts": "elevenlabs" if elevenlabs_config() else "edge-tts",
+            "clip_profile": profile,
         }
 
     @app.get("/idle")

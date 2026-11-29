@@ -319,5 +319,24 @@ class TestDittoServerHelpers(unittest.TestCase):
                 fake_writer.close.assert_called_once()
 
 
+    def test_clip_profile_tracks_photo_and_voice_but_not_api_key(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            img = Path(td) / "nara.jpg"
+            img.write_bytes(b"photo-1")
+            engine = SimpleNamespace(source_image=img, max_size=1920, sampling_timesteps=15)
+            base_env = {"ELEVENLABS_API_KEY": "k1", "ELEVENLABS_VOICE_ID": "v1"}
+            with mock.patch.dict("os.environ", base_env, clear=False):
+                p1 = ditto_server.clip_profile(engine)
+            with mock.patch.dict("os.environ", {**base_env, "ELEVENLABS_API_KEY": "k2"}, clear=False):
+                self.assertEqual(ditto_server.clip_profile(engine), p1)
+            with mock.patch.dict("os.environ", {**base_env, "ELEVENLABS_VOICE_ID": "v2"}, clear=False):
+                self.assertNotEqual(ditto_server.clip_profile(engine), p1)
+            img.write_bytes(b"photo-2")
+            with mock.patch.dict("os.environ", base_env, clear=False):
+                self.assertNotEqual(ditto_server.clip_profile(engine), p1)
+            self.assertEqual(len(p1), 16)
+
+
 if __name__ == "__main__":
     unittest.main()
