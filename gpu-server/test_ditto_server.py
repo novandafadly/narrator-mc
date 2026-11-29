@@ -75,6 +75,84 @@ class TestDittoServerHelpers(unittest.TestCase):
         res1["x_s_info_lst"].append(99)
         self.assertEqual(res2["x_s_info_lst"], [1, 2])
 
+    def test_elevenlabs_config_requires_key_and_voice(self):
+        env = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("ELEVENLABS_")}
+        with mock.patch.dict("os.environ", env, clear=True):
+            self.assertIsNone(ditto_server.elevenlabs_config())
+        with mock.patch.dict("os.environ", {**env, "ELEVENLABS_API_KEY": "k"}, clear=True):
+            self.assertIsNone(ditto_server.elevenlabs_config())
+        with mock.patch.dict("os.environ", {**env, "ELEVENLABS_API_KEY": "k", "ELEVENLABS_VOICE_ID": "v"}, clear=True):
+            cfg = ditto_server.elevenlabs_config()
+            self.assertEqual(cfg["model_id"], "eleven_flash_v2_5")
+            self.assertEqual(cfg["language_code"], "id")
+            self.assertEqual(cfg["voice_id"], "v")
+
+    def test_pcm16_to_wav_writes_16k_mono(self):
+        import wave
+
+        with tempfile.TemporaryDirectory() as td:
+            path = ditto_server.pcm16_to_wav(b"\x01\x00" * 1600 + b"\x05", Path(td) / "a.wav")
+            with wave.open(str(path), "rb") as w:
+                self.assertEqual(w.getframerate(), 16000)
+                self.assertEqual(w.getnchannels(), 1)
+                self.assertEqual(w.getsampwidth(), 2)
+                self.assertEqual(w.getnframes(), 1600)
+            with self.assertRaises(RuntimeError):
+                ditto_server.pcm16_to_wav(b"", Path(td) / "b.wav")
+
+    def test_speech_uses_elevenlabs_and_falls_back_to_edge(self):
+        import asyncio
+
+        env = {"ELEVENLABS_API_KEY": "k", "ELEVENLABS_VOICE_ID": "v"}
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            edge = mock.AsyncMock(return_value=work / "edge.wav")
+            with mock.patch.dict("os.environ", env), \
+                    mock.patch.object(ditto_server, "_elevenlabs_request", return_value=b"\x00\x00" * 160) as req, \
+                    mock.patch.object(ditto_server, "synthesize_edge_tts_wav", edge):
+                wav, provider = asyncio.run(ditto_server.synthesize_speech_wav("Halo", "id-ID-GadisNeural", work, "ffmpeg"))
+                self.assertEqual(provider, "elevenlabs")
+                self.assertTrue(wav.exists())
+                body_text = req.call_args.args[0]
+                self.assertEqual(body_text, "Halo")
+                edge.assert_not_called()
+
+            with mock.patch.dict("os.environ", env), \
+                    mock.patch.object(ditto_server, "_elevenlabs_request", side_effect=RuntimeError("quota")), \
+                    mock.patch.object(ditto_server, "synthesize_edge_tts_wav", edge):
+                wav, provider = asyncio.run(ditto_server.synthesize_speech_wav("Halo", "id-ID-GadisNeural", work, "ffmpeg"))
+                self.assertEqual(provider, "edge-tts")
+                self.assertEqual(wav, work / "edge.wav")
+
+    def test_elevenlabs_request_payload(self):
+        captured = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"pcm"
+
+        def fake_urlopen(req, timeout=None):
+            import json
+
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode())
+            return FakeResp()
+
+        cfg = {"api_key": "k", "voice_id": "voice123", "model_id": "eleven_flash_v2_5", "language_code": "id"}
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            self.assertEqual(ditto_server._elevenlabs_request("Halo", cfg), b"pcm")
+        self.assertIn("/text-to-speech/voice123", captured["url"])
+        self.assertIn("output_format=pcm_16000", captured["url"])
+        self.assertEqual(captured["headers"]["xi-api-key"], "k")
+        self.assertEqual(captured["body"], {"text": "Halo", "model_id": "eleven_flash_v2_5", "language_code": "id"})
+
     def test_logger_survives_root_logger_reconfiguration(self):
         import io
         import logging
