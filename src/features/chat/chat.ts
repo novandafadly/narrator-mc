@@ -73,6 +73,8 @@ export class Chat {
   public alert?: Alert;
   public videoAvatar: VideoAvatarController = videoAvatarController;
   private activeTtsControllers = new Set<AbortController>();
+  // Last text sent to the Video Avatar server in the current answer (TTS intonation context).
+  private videoContext: { streamIdx: number; lastText: string } = { streamIdx: -1, lastText: "" };
 
   public setChatLog?: (messageLog: Message[]) => void;
   public setUserMessage?: (message: string) => void;
@@ -244,10 +246,17 @@ export class Chat {
             continue;
           }
           const tagPrefix = (ttsJob.screenplay.text.match(/^\s*\[[^\]]*\]\s*/) || [""])[0];
+          if (this.videoContext.streamIdx !== ttsJob.streamIdx) {
+            this.videoContext = { streamIdx: ttsJob.streamIdx, lastText: "" };
+          }
           chunks.forEach((chunk, i) => {
+            const previousText = this.videoContext.lastText;
+            this.videoContext.lastText = chunk;
             const videoPromise = this.videoAvatar
               .fetchSpeakVideo(chunk, {
                 emotion: ttsJob.screenplay.expression,
+                previousText,
+                nextText: chunks[i + 1],
               })
               .catch((err) => {
                 console.error("Video Avatar /speak error:", err);

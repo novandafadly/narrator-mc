@@ -49,13 +49,18 @@ export default function VideoAvatarViewer({
   const avatarCtrl = controller ?? ctx.videoAvatar;
 
   const idleVideoRef = useRef<HTMLVideoElement | null>(null);
-  const speakVideoRef = useRef<HTMLVideoElement | null>(null);
-  const activeObjectUrlRef = useRef<string | null>(null);
-  const revokeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Two stacked talking-head <video> layers (double buffer): the next clip loads in the
+  // hidden layer while the current one finishes, so consecutive clips cross-fade directly
+  // instead of dipping back to the idle loop between sentences.
+  const speakVideoARef = useRef<HTMLVideoElement | null>(null);
+  const speakVideoBRef = useRef<HTMLVideoElement | null>(null);
+  const slotUrlsRef = useRef<(string | null)[]>([null, null]);
+  const shownSlotRef = useRef<0 | 1 | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resolvePlaybackRef = useRef<(() => void) | null>(null);
   const playbackGenRef = useRef<number>(0);
 
-  const [speakVisible, setSpeakVisible] = useState(false);
+  const [visibleSlot, setVisibleSlot] = useState<0 | 1 | null>(null);
   const [idleVideoFailed, setIdleVideoFailed] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
 
@@ -106,11 +111,16 @@ export default function VideoAvatarViewer({
     });
   }, [resolvedIdleUrl, idleVideoFailed]);
 
+  const slotVideo = useCallback(
+    (slot: 0 | 1) => (slot === 0 ? speakVideoARef.current : speakVideoBRef.current),
+    [],
+  );
+
   // Keep speak video muted prop synchronized dynamically
   useEffect(() => {
-    if (speakVideoRef.current) {
-      speakVideoRef.current.muted = mutedPlayback;
-    }
+    [speakVideoARef.current, speakVideoBRef.current].forEach((v) => {
+      if (v) v.muted = mutedPlayback;
+    });
   }, [mutedPlayback]);
 
   const revokeUrlNow = useCallback((url: string | null) => {
@@ -122,52 +132,54 @@ export default function VideoAvatarViewer({
     }
   }, []);
 
+  const clearSlot = useCallback(
+    (slot: 0 | 1) => {
+      const video = slotVideo(slot);
+      if (video) {
+        try {
+          video.pause();
+          video.removeAttribute("src");
+          video.load();
+        } catch {
+          // ignore
+        }
+      }
+      const url = slotUrlsRef.current[slot];
+      if (url) {
+        revokeUrlNow(url);
+        slotUrlsRef.current[slot] = null;
+      }
+    },
+    [revokeUrlNow, slotVideo],
+  );
+
   const stopPlayback = useCallback(() => {
     playbackGenRef.current++;
-    if (revokeTimerRef.current) {
-      clearTimeout(revokeTimerRef.current);
-      revokeTimerRef.current = null;
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
     }
 
-    setSpeakVisible(false);
-
-    const video = speakVideoRef.current;
-    if (video) {
-      try {
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
-      } catch {
-        // ignore
-      }
-    }
-
-    if (activeObjectUrlRef.current) {
-      revokeUrlNow(activeObjectUrlRef.current);
-      activeObjectUrlRef.current = null;
-    }
+    setVisibleSlot(null);
+    shownSlotRef.current = null;
+    clearSlot(0);
+    clearSlot(1);
 
     if (resolvePlaybackRef.current) {
       const done = resolvePlaybackRef.current;
       resolvePlaybackRef.current = null;
       done();
     }
-  }, [revokeUrlNow]);
+  }, [clearSlot]);
 
   const playBlob = useCallback(
     (blob: Blob): Promise<void> => {
       return new Promise<void>((resolve) => {
-        const video = speakVideoRef.current;
-        if (!video) {
-          resolve();
-          return;
-        }
-
-        // Cancel any previous pending playback cleanly without black flash
         const gen = ++playbackGenRef.current;
-        if (revokeTimerRef.current) {
-          clearTimeout(revokeTimerRef.current);
-          revokeTimerRef.current = null;
+        // A clip that follows straight after the previous one cancels the pending hide.
+        if (hideTimerRef.current) {
+          clearTimeout(hideTimerRef.current);
+          hideTimerRef.current = null;
         }
         if (resolvePlaybackRef.current) {
           const prevResolve = resolvePlaybackRef.current;
@@ -175,31 +187,33 @@ export default function VideoAvatarViewer({
           prevResolve();
         }
 
-        const prevUrl = activeObjectUrlRef.current;
+        // Load into the layer that is not on screen.
+        const target: 0 | 1 = shownSlotRef.current === 0 ? 1 : 0;
+        const other: 0 | 1 = target === 0 ? 1 : 0;
+        const video = slotVideo(target);
+        if (!video) {
+          resolve();
+          return;
+        }
+        const staleUrl = slotUrlsRef.current[target];
+        if (staleUrl) {
+          revokeUrlNow(staleUrl);
+        }
         const nextUrl = URL.createObjectURL(blob);
-        activeObjectUrlRef.current = nextUrl;
+        slotUrlsRef.current[target] = nextUrl;
         resolvePlaybackRef.current = resolve;
 
-        const finish = (fadeOut: boolean) => {
+        const finish = () => {
           if (gen !== playbackGenRef.current) return;
           cleanupListeners();
-          if (fadeOut) {
-            setSpeakVisible(false);
-            const urlToRevoke = nextUrl;
-            revokeTimerRef.current = setTimeout(() => {
-              if (activeObjectUrlRef.current === urlToRevoke) {
-                try {
-                  video.pause();
-                  video.removeAttribute("src");
-                  video.load();
-                } catch {
-                  // ignore
-                }
-                revokeUrlNow(urlToRevoke);
-                activeObjectUrlRef.current = null;
-              }
-            }, 220);
-          }
+          // Hold the last frame briefly: if the next clip starts within this window the
+          // layers cross-fade directly; otherwise fade back to the idle loop.
+          hideTimerRef.current = setTimeout(() => {
+            hideTimerRef.current = null;
+            if (gen !== playbackGenRef.current) return;
+            setVisibleSlot(null);
+            shownSlotRef.current = null;
+          }, 450);
 
           if (resolvePlaybackRef.current === resolve) {
             resolvePlaybackRef.current = null;
@@ -209,14 +223,20 @@ export default function VideoAvatarViewer({
 
         const onPlaying = () => {
           if (gen !== playbackGenRef.current) return;
-          setSpeakVisible(true);
-          if (prevUrl && prevUrl !== nextUrl) {
-            revokeUrlNow(prevUrl);
+          shownSlotRef.current = target;
+          setVisibleSlot(target);
+          const prev = slotVideo(other);
+          if (prev) {
+            try {
+              prev.pause();
+            } catch {
+              // ignore
+            }
           }
         };
 
-        const onEnded = () => finish(true);
-        const onError = () => finish(true);
+        const onEnded = () => finish();
+        const onError = () => finish();
 
         const cleanupListeners = () => {
           video.removeEventListener("playing", onPlaying);
@@ -237,14 +257,14 @@ export default function VideoAvatarViewer({
           // Fallback: if unmuted autoplay was blocked on first load, retry muted so lips still move
           if (!video.muted) {
             video.muted = true;
-            video.play().catch(() => finish(true));
+            video.play().catch(() => finish());
           } else {
-            finish(true);
+            finish();
           }
         });
       });
     },
-    [mutedPlayback, revokeUrlNow],
+    [mutedPlayback, revokeUrlNow, slotVideo],
   );
 
   // Register player handlers on the controller
@@ -376,16 +396,19 @@ export default function VideoAvatarViewer({
         </div>
       )}
 
-      {/* Top layer: talking-head video from POST /speak with smooth opacity cross-fade */}
-      <video
-        ref={speakVideoRef}
-        playsInline
-        muted={mutedPlayback}
-        className={clsx(
-          "absolute inset-0 h-full w-full object-contain md:object-cover transition-opacity duration-200 ease-out pointer-events-none",
-          speakVisible ? "opacity-100" : "opacity-0",
-        )}
-      />
+      {/* Top layers: talking-head clips from POST /speak, double-buffered with opacity cross-fade */}
+      {([0, 1] as const).map((slot) => (
+        <video
+          key={slot}
+          ref={slot === 0 ? speakVideoARef : speakVideoBRef}
+          playsInline
+          muted={mutedPlayback}
+          className={clsx(
+            "absolute inset-0 h-full w-full object-contain md:object-cover transition-opacity duration-200 ease-out pointer-events-none",
+            visibleSlot === slot ? "opacity-100" : "opacity-0",
+          )}
+        />
+      ))}
 
       {/* Operator Control Panel (top-right, collapsible for clean stage presentation) */}
       {showOperatorPanel && (

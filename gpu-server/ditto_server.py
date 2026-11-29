@@ -3,14 +3,15 @@
 Nara Video Avatar Server — Ditto TalkingHead + Edge TTS (id-ID-GadisNeural)
 ==========================================================================
 Exposes the exact HTTP API expected by narrator-mc (VideoAvatarController):
-  - GET  /health -> { status, engine, avatar, gpu, sampling_timesteps, source_cached, has_idle }
-  - POST /speak  -> JSON { text, voice?, fps?, emotion? } -> video/mp4 (audio + synced lip-sync)
+  - GET  /health -> { status, engine, avatar, gpu, sampling_timesteps, source_cached, has_idle, tts }
+  - POST /speak  -> JSON { text, voice?, fps?, emotion?, previous_text?, next_text? } -> video/mp4
   - GET  /idle   -> auto-generated seamless idle loop (nara_idle.mp4)
   - GET  /poster -> matched poster image (nara_poster.jpg)
 
 Optimizations for <3s response latency:
   1. Pre-registers and caches Nara's portrait identity (AvatarRegistrar) once at startup.
-  2. Runs Edge TTS synthesis asynchronously before acquiring the GPU inference lock,
+  2. Runs TTS (ElevenLabs when ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID are set, else Edge TTS)
+     asynchronously before acquiring the GPU inference lock,
      so parallel sentence requests from narrator-mc overlap TTS with GPU rendering.
   3. Uses configurable diffusion steps (--sampling-timesteps, default 15) + fast
      stream-copy FFmpeg muxing (-c:v copy -movflags +faststart).
@@ -298,6 +299,198 @@ async def synthesize_edge_tts_wav(
     if proc.returncode != 0 or not wav_path.exists():
         raise RuntimeError(f"ffmpeg audio conversion failed: {stderr.decode(errors='ignore')}")
     return wav_path
+
+
+ELEVENLABS_API_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=pcm_16000"
+
+
+def elevenlabs_config() -> Optional[Dict[str, Any]]:
+    """
+    Returns the ElevenLabs settings when ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are set,
+    otherwise None (Edge TTS is used).
+    """
+    api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+    if not api_key or not voice_id:
+        return None
+    model_id = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5").strip() or "eleven_flash_v2_5"
+    language = os.environ.get("ELEVENLABS_LANGUAGE", "id").strip()
+    # language_code is only accepted by the v2.5 models (Flash / Turbo); others reject it.
+    if "v2_5" not in model_id:
+        language = ""
+    cfg: Dict[str, Any] = {
+        "api_key": api_key,
+        "voice_id": voice_id,
+        "model_id": model_id,
+        "language_code": language,
+    }
+    settings: Dict[str, Any] = {}
+    for env_name, key in (
+        ("ELEVENLABS_STABILITY", "stability"),
+        ("ELEVENLABS_SIMILARITY", "similarity_boost"),
+        ("ELEVENLABS_STYLE", "style"),
+        ("ELEVENLABS_SPEED", "speed"),
+    ):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            try:
+                settings[key] = float(raw)
+            except ValueError:
+                log.warning("Ignoring invalid %s=%r", env_name, raw)
+    if settings:
+        settings.setdefault("use_speaker_boost", True)
+        cfg["voice_settings"] = settings
+    return cfg
+
+
+def pcm16_to_wav(pcm: bytes, wav_path: Path, sample_rate: int = 16000) -> Path:
+    """Wraps raw 16-bit little-endian mono PCM in a WAV container."""
+    import wave
+
+    if len(pcm) < 2:
+        raise RuntimeError("ElevenLabs returned empty audio")
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(pcm[: len(pcm) - (len(pcm) % 2)])
+    return wav_path
+
+
+def _elevenlabs_request(
+    text: str,
+    cfg: Dict[str, Any],
+    timeout: float = 20.0,
+    previous_text: Optional[str] = None,
+    next_text: Optional[str] = None,
+) -> bytes:
+    import json
+    import urllib.error
+    import urllib.request
+
+    body: Dict[str, Any] = {"text": text, "model_id": cfg["model_id"]}
+    if cfg.get("language_code"):
+        body["language_code"] = cfg["language_code"]
+    if cfg.get("voice_settings"):
+        body["voice_settings"] = cfg["voice_settings"]
+    # Neighbouring text keeps intonation continuous across separately rendered chunks.
+    if previous_text:
+        body["previous_text"] = previous_text[-500:]
+    if next_text:
+        body["next_text"] = next_text[:500]
+    req = urllib.request.Request(
+        ELEVENLABS_API_URL.format(voice_id=cfg["voice_id"]),
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "xi-api-key": cfg["api_key"],
+            "Content-Type": "application/json",
+            "Accept": "audio/pcm",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:200]
+        raise RuntimeError(f"ElevenLabs HTTP {exc.code}: {detail}") from exc
+
+
+async def synthesize_elevenlabs_wav(
+    text: str,
+    cfg: Dict[str, Any],
+    work_dir: Path,
+    previous_text: Optional[str] = None,
+    next_text: Optional[str] = None,
+) -> Path:
+    """Synthesizes speech with ElevenLabs straight to 16kHz PCM (no ffmpeg conversion needed)."""
+    try:
+        pcm = await asyncio.to_thread(
+            _elevenlabs_request, text, cfg, 20.0, previous_text, next_text
+        )
+    except RuntimeError as exc:
+        # Some models reject context/settings fields: retry once with the bare request.
+        if (previous_text or next_text or cfg.get("voice_settings")) and (
+            "HTTP 400" in str(exc) or "HTTP 422" in str(exc)
+        ):
+            log.warning("ElevenLabs rejected extra fields, retrying plain request: %s", exc)
+            bare = {k: v for k, v in cfg.items() if k != "voice_settings"}
+            pcm = await asyncio.to_thread(_elevenlabs_request, text, bare)
+        else:
+            raise
+    return pcm16_to_wav(pcm, work_dir / "tts_16k.wav")
+
+
+def trim_wav_silence(
+    wav_path: Path,
+    threshold: float = 0.02,
+    lead_pad_s: float = 0.06,
+    tail_pad_s: float = 0.12,
+) -> Path:
+    """
+    Trims leading/trailing silence from a 16-bit mono WAV in place.
+
+    TTS engines pad every clip with dead air (Edge TTS adds ~0.5 s at the end). Between
+    consecutive video chunks that padding is heard as a pause, so it is cut down to a
+    short natural breath (lead/tail pad).
+    """
+    import wave
+
+    import numpy as np
+
+    try:
+        with wave.open(str(wav_path), "rb") as w:
+            params = w.getparams()
+            if params.sampwidth != 2 or params.nchannels != 1:
+                return wav_path
+            frames = w.readframes(params.nframes)
+    except (wave.Error, OSError):
+        return wav_path
+    samples = np.frombuffer(frames, dtype="<i2")
+    if samples.size == 0:
+        return wav_path
+    level = np.abs(samples.astype(np.float32)) / 32768.0
+    peak = float(level.max())
+    if peak <= 0.0:
+        return wav_path
+    voiced = np.nonzero(level > threshold * peak)[0]
+    if voiced.size == 0:
+        return wav_path
+    rate = params.framerate
+    start = max(0, int(voiced[0]) - int(lead_pad_s * rate))
+    end = min(samples.size, int(voiced[-1]) + 1 + int(tail_pad_s * rate))
+    if start == 0 and end == samples.size:
+        return wav_path
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples[start:end].tobytes())
+    return wav_path
+
+
+async def synthesize_speech_wav(
+    text: str,
+    voice: str,
+    work_dir: Path,
+    ffmpeg_bin: str,
+    previous_text: Optional[str] = None,
+    next_text: Optional[str] = None,
+) -> Tuple[Path, str]:
+    """
+    ElevenLabs when configured, Edge TTS otherwise. Any ElevenLabs failure (quota, network,
+    bad voice id) falls back to Edge TTS so the live show keeps talking.
+    Returns (wav_path, provider_name).
+    """
+    cfg = elevenlabs_config()
+    if cfg is not None:
+        try:
+            wav = await synthesize_elevenlabs_wav(text, cfg, work_dir, previous_text, next_text)
+            return trim_wav_silence(wav), "elevenlabs"
+        except Exception as exc:  # noqa: BLE001 - fall back on any provider error
+            log.warning("ElevenLabs TTS failed, falling back to Edge TTS: %s", exc)
+    wav = await synthesize_edge_tts_wav(text=text, voice=voice, work_dir=work_dir, ffmpeg_bin=ffmpeg_bin)
+    return trim_wav_silence(wav), "edge-tts"
 
 
 def mux_video_and_audio(
@@ -594,6 +787,8 @@ def create_app(engine: Any) -> Any:
         voice: str = Field(default=DEFAULT_VOICE)
         fps: int = Field(default=25, ge=10, le=60)
         emotion: Optional[str] = Field(default=None)
+        previous_text: Optional[str] = Field(default=None, max_length=2000)
+        next_text: Optional[str] = Field(default=None, max_length=2000)
 
     app = FastAPI(title="Nara Ditto TalkingHead Server", version="1.0.0")
     app.add_middleware(
@@ -602,7 +797,7 @@ def create_app(engine: Any) -> Any:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-TTS-Ms", "X-Ditto-Ms", "X-Mux-Ms", "X-Total-Ms", "X-Engine"],
+        expose_headers=["X-TTS-Ms", "X-TTS-Provider", "X-Ditto-Ms", "X-Mux-Ms", "X-Total-Ms", "X-Engine"],
     )
 
     @app.get("/health")
@@ -615,6 +810,7 @@ def create_app(engine: Any) -> Any:
             "sampling_timesteps": engine.sampling_timesteps,
             "source_cached": len(engine.source_cache) > 0,
             "has_idle": engine.idle_video_path.exists(),
+            "tts": "elevenlabs" if elevenlabs_config() else "edge-tts",
         }
 
     @app.get("/idle")
@@ -650,15 +846,17 @@ def create_app(engine: Any) -> Any:
             work_dir = Path(td)
             t_tts = time.perf_counter()
             try:
-                wav_path = await synthesize_edge_tts_wav(
+                wav_path, tts_provider = await synthesize_speech_wav(
                     text=clean_text,
                     voice=voice,
                     work_dir=work_dir,
                     ffmpeg_bin=engine.ffmpeg_bin,
+                    previous_text=(req.previous_text or "").strip() or None,
+                    next_text=(req.next_text or "").strip() or None,
                 )
             except Exception as exc:
-                log.exception("Edge TTS synthesis failed")
-                raise HTTPException(status_code=502, detail=f"Edge TTS failed: {exc}") from exc
+                log.exception("TTS synthesis failed")
+                raise HTTPException(status_code=502, detail=f"TTS failed: {exc}") from exc
             tts_ms = int((time.perf_counter() - t_tts) * 1000)
 
             output_mp4 = work_dir / "speak.mp4"
@@ -677,9 +875,10 @@ def create_app(engine: Any) -> Any:
 
         total_ms = int((time.perf_counter() - t_start) * 1000)
         log.info(
-            "/speak done | total=%dms (tts=%dms, ditto=%dms, mux=%dms) | emo=%s | len=%d chars | %.1f KB",
+            "/speak done | total=%dms (tts=%dms %s, ditto=%dms, mux=%dms) | emo=%s | len=%d chars | %.1f KB",
             total_ms,
             tts_ms,
+            tts_provider,
             ditto_ms,
             mux_ms,
             req.emotion or "default",
@@ -694,6 +893,7 @@ def create_app(engine: Any) -> Any:
                 "Cache-Control": "no-store",
                 "X-Engine": engine.engine_name,
                 "X-TTS-Ms": str(tts_ms),
+                "X-TTS-Provider": tts_provider,
                 "X-Ditto-Ms": str(ditto_ms),
                 "X-Mux-Ms": str(mux_ms),
                 "X-Total-Ms": str(total_ms),

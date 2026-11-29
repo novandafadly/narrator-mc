@@ -10,7 +10,9 @@
  * Commas inside numbers ("1,5 juta") are not split because a split point needs a space
  * after the punctuation.
  */
-export const VIDEO_CHUNK_MAX_CHARS = 80;
+// 140 chars (~10 s of speech): an RTX 4090 renders Ditto at ~2.4x real time, so a chunk this
+// size is ready before the previous one finishes, while fewer splits keep intonation natural.
+export const VIDEO_CHUNK_MAX_CHARS = 140;
 const MIN_TAIL_CHARS = 15;
 
 function splitLongClause(clause: string, maxLen: number): string[] {

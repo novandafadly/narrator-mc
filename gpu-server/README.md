@@ -120,3 +120,38 @@ Tempel URL tetap di **Panel Operator** → **Simpan & Cek**. Selanjutnya cukup S
 - Waktu per kalimat: `journalctl -u nara-ditto --no-pager | grep -E "ditto stages|/speak done" | tail -12`
 - Restart server: `sudo systemctl restart nara-ditto`
 - Matikan auto-start: `sudo systemctl disable --now nara-ditto`
+
+---
+
+## Opsional: Suara ElevenLabs (lebih cepat & natural dari Edge TTS)
+
+Server memakai ElevenLabs bila dua variabel ini diisi sebelum `start_ditto.sh` dijalankan; jika kosong, atau ElevenLabs gagal (kuota habis, jaringan, Voice ID salah), server otomatis kembali ke Edge TTS `id-ID-GadisNeural`.
+
+| Variabel | Wajib | Default | Keterangan |
+|---|---|---|---|
+| `ELEVENLABS_API_KEY` | ya | — | API key ElevenLabs (rahasia; jangan di-commit) |
+| `ELEVENLABS_VOICE_ID` | ya | — | Voice ID dari *My Voices* |
+| `ELEVENLABS_MODEL_ID` | tidak | `eleven_flash_v2_5` | Model latensi rendah, mendukung Bahasa Indonesia |
+| `ELEVENLABS_LANGUAGE` | tidak | `id` | Hanya dikirim untuk model v2.5 (Flash/Turbo); model lain menolaknya |
+| `ELEVENLABS_STABILITY` | tidak | (bawaan suara) | 0–1. Lebih rendah = lebih ekspresif, lebih tinggi = lebih datar/konsisten |
+| `ELEVENLABS_SIMILARITY` | tidak | (bawaan suara) | 0–1. Kemiripan dengan suara aslinya |
+| `ELEVENLABS_STYLE` | tidak | (bawaan suara) | 0–1. Penekanan gaya bicara; di atas 0 menambah sedikit latensi |
+| `ELEVENLABS_SPEED` | tidak | (bawaan suara) | 0,7–1,2. Kecepatan bicara |
+
+Model alternatif: `eleven_turbo_v2_5` (sedikit lebih natural dari Flash, tetap cepat) atau `eleven_multilingual_v2` (paling natural, latensi lebih tinggi).
+
+Supaya intonasi tetap menyambung walau kalimat dirender per potongan, narrator-mc mengirim `previous_text` / `next_text` ke `/speak`, dan server meneruskannya ke ElevenLabs. Keheningan di awal/akhir setiap audio (Edge TTS maupun ElevenLabs) dipangkas agar tidak terdengar sebagai jeda di antara potongan.
+
+Audio diminta langsung sebagai PCM 16 kHz (`output_format=pcm_16000`), jadi tidak ada konversi ffmpeg. `/health` menampilkan `"tts": "elevenlabs"` saat aktif, dan setiap baris log `/speak done` menyebut penyedia suara yang dipakai.
+
+Contoh di pod Runpod (key diketik tanpa tampil di layar, disimpan di Network Volume dengan izin hanya-pemilik):
+
+```bash
+read -rsp "ElevenLabs API key: " K && printf 'export ELEVENLABS_API_KEY=%s\n' "$K" > /workspace/.nara_env && unset K && chmod 600 /workspace/.nara_env
+```
+
+```bash
+echo 'export ELEVENLABS_VOICE_ID=VOICE_ID_ANDA' >> /workspace/.nara_env
+```
+
+Lalu `source /workspace/.nara_env` sebelum menjalankan `start_ditto.sh`.

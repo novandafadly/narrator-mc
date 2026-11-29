@@ -211,6 +211,9 @@ export class VideoAvatarController {
       emotion?: string;
       url?: string;
       signal?: AbortSignal;
+      /** Text spoken just before / after this clip, so the TTS keeps a continuous intonation. */
+      previousText?: string;
+      nextText?: string;
     },
   ): Promise<Blob | null> {
     const cleanText = text.trim();
@@ -240,6 +243,12 @@ export class VideoAvatarController {
       };
       if (options?.emotion) {
         payload.emotion = options.emotion.toLowerCase();
+      }
+      if (options?.previousText?.trim()) {
+        payload.previous_text = options.previousText.trim();
+      }
+      if (options?.nextText?.trim()) {
+        payload.next_text = options.nextText.trim();
       }
 
       const res = await fetch(buildSpeakUrl(baseUrl), {
