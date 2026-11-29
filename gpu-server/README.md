@@ -67,3 +67,56 @@ python3 ./ditto-talkinghead/scripts/cvt_onnx_to_trt.py \
 ```
 
 Server akan otomatis mendeteksi `ditto_trt_custom` saat `--backend auto`.
+
+---
+
+## Cara Pakai 3: VM GCP Nyala Otomatis + Alamat HTTPS Tetap (Disarankan untuk Hari-H)
+
+Setelah disiapkan sekali, cukup klik **Start** VM di Google Cloud Console. Server Ditto jalan sendiri dan alamatnya selalu sama, jadi tidak perlu SSH, tmux, atau copy-paste URL `trycloudflare.com` lagi.
+
+Prasyarat: `./start_ditto.sh` sudah pernah berhasil dijalankan manual di VM (dependensi, checkpoint TensorRT, dan `~/cudnn8` sudah ada).
+
+### Langkah 1 — Jadikan IP VM statis & buka port HTTPS (sekali, di Cloud Shell)
+
+Buka **Cloud Shell** (ikon `>_` di kanan atas console) saat VM **sedang menyala**, lalu jalankan satu per satu (sesuaikan nama VM/zona bila berbeda):
+
+```bash
+IP=$(gcloud compute instances describe nara-project --zone=asia-southeast1-b --format='get(networkInterfaces[0].accessConfigs[0].natIP)')
+```
+
+```bash
+gcloud compute addresses create nara-ip --addresses="$IP" --region=asia-southeast1
+```
+
+```bash
+gcloud compute firewall-rules create allow-nara-https --allow=tcp:80,tcp:443 --target-tags=nara-https
+```
+
+```bash
+gcloud compute instances add-tags nara-project --zone=asia-southeast1-b --tags=nara-https
+```
+
+IP statis yang terpasang di VM yang sedang mati tetap dikenai biaya kecil per jam; hapus (`gcloud compute addresses delete nara-ip --region=asia-southeast1`) setelah acara selesai.
+
+### Langkah 2 — Pasang layanan otomatis (sekali, di SSH VM)
+
+```bash
+cd ~/narrator-mc && git pull && cd gpu-server
+```
+
+```bash
+./setup_gcp_autostart.sh
+```
+
+Skrip memasang layanan systemd `nara-ditto` (menjalankan `start_ditto.sh` dengan `DITTO_BACKEND=trt`, `DITTO_MAX_SIZE=720`, `DITTO_SAMPLING_TIMESTEPS=10`) dan Caddy sebagai HTTPS reverse proxy di `https://<ip-dengan-strip>.sslip.io`. URL tetapnya dicetak di akhir dan disimpan di `~/nara_url.txt`.
+
+### Langkah 3 — Tempel URL sekali di narrator-mc
+
+Tempel URL tetap di **Panel Operator** → **Simpan & Cek**. Selanjutnya cukup Start/Stop VM; tunggu ±2–3 menit setelah Start sampai `/health` siap.
+
+### Perintah berguna (di SSH VM)
+
+- Lihat log server: `journalctl -u nara-ditto -f`
+- Waktu per kalimat: `journalctl -u nara-ditto --no-pager | grep -E "ditto stages|/speak done" | tail -12`
+- Restart server: `sudo systemctl restart nara-ditto`
+- Matikan auto-start: `sudo systemctl disable --now nara-ditto`
