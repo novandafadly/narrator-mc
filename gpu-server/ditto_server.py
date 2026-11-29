@@ -211,11 +211,11 @@ def x264_params(preset: Optional[str] = None, crf: Optional[str] = None) -> List
     FFmpeg params for Ditto's intermediate libx264 writer.
 
     Ditto's default writer uses libx264 preset "medium" + crf 18 on the CPU, which on a
-    4-vCPU GPU VM becomes a bottleneck. "veryfast" + crf 20 is visually identical for a
-    talking head and several times cheaper. Override with DITTO_X264_PRESET / DITTO_X264_CRF.
+    4-vCPU GPU VM can become a bottleneck. "veryfast" keeps Ditto's original quality level
+    (crf 18) at a fraction of the CPU cost. Override with DITTO_X264_PRESET / DITTO_X264_CRF.
     """
     preset = preset or os.environ.get("DITTO_X264_PRESET", "veryfast")
-    crf = crf or os.environ.get("DITTO_X264_CRF", "20")
+    crf = crf or os.environ.get("DITTO_X264_CRF", "18")
     return ["-preset", str(preset), "-crf", str(crf)]
 
 

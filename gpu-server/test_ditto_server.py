@@ -101,7 +101,7 @@ class TestDittoServerHelpers(unittest.TestCase):
     def test_x264_params_default_and_env_override(self):
         env = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("DITTO_X264_")}
         with mock.patch.dict("os.environ", env, clear=True):
-            self.assertEqual(ditto_server.x264_params(), ["-preset", "veryfast", "-crf", "20"])
+            self.assertEqual(ditto_server.x264_params(), ["-preset", "veryfast", "-crf", "18"])
         with mock.patch.dict("os.environ", {"DITTO_X264_PRESET": "ultrafast", "DITTO_X264_CRF": "23"}):
             self.assertEqual(ditto_server.x264_params(), ["-preset", "ultrafast", "-crf", "23"])
 
