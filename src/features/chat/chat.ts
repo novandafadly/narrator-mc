@@ -35,7 +35,7 @@ import { edgeTTS } from "@/features/edgeTTS/edgeTTS";
 import { speakWithBrowserTTS, stopBrowserTTS } from "@/features/browserTTS/browserTTS";
 import { VideoAvatarController } from "@/features/videoAvatar/videoAvatarController";
 import { videoAvatarController } from "@/features/videoAvatar/videoAvatarContext";
-import { splitForVideoAvatar } from "@/features/videoAvatar/splitSpeech";
+import { splitProgressive } from "@/features/videoAvatar/splitSpeech";
 import { stageSync } from "@/features/stageSync/stageSync";
 
 import { AmicaLife } from "@/features/amicaLife/amicaLife";
@@ -74,7 +74,13 @@ export class Chat {
   public videoAvatar: VideoAvatarController = videoAvatarController;
   private activeTtsControllers = new Set<AbortController>();
   // Last text sent to the Video Avatar server in the current answer (TTS intonation context).
-  private videoContext: { streamIdx: number; lastText: string } = { streamIdx: -1, lastText: "" };
+  private videoContext: { streamIdx: number; lastText: string; firstPlayed: boolean } = {
+    streamIdx: -1,
+    lastText: "",
+    firstPlayed: false,
+  };
+  // performance.now() when the latest user message arrived (end-to-end latency log).
+  private userMessageAt = 0;
 
   public setChatLog?: (messageLog: Message[]) => void;
   public setUserMessage?: (message: string) => void;
@@ -234,8 +240,12 @@ export class Chat {
         // Dispatch each sentence to POST /speak in parallel and play sequentially in processSpeakJobs().
         if (this.videoAvatar.isActive() && config("tts_muted") !== "true") {
           const text = cleanTalk({ ...ttsJob.screenplay.talk }).message.trim();
-          // Long sentences are split at clause boundaries so the first chunk renders fast.
-          const chunks = splitForVideoAvatar(text);
+          if (this.videoContext.streamIdx !== ttsJob.streamIdx) {
+            this.videoContext = { streamIdx: ttsJob.streamIdx, lastText: "", firstPlayed: false };
+          }
+          // Chunk sizes grow from the previous chunk so each one is rendered before the one
+          // playing now ends (no silent seams), splitting at clause boundaries.
+          const chunks = splitProgressive(text, this.videoContext.lastText.length);
           if (chunks.length === 0) {
             this.speakJobs.enqueue({
               audioBuffer: null,
@@ -246,9 +256,6 @@ export class Chat {
             continue;
           }
           const tagPrefix = (ttsJob.screenplay.text.match(/^\s*\[[^\]]*\]\s*/) || [""])[0];
-          if (this.videoContext.streamIdx !== ttsJob.streamIdx) {
-            this.videoContext = { streamIdx: ttsJob.streamIdx, lastText: "" };
-          }
           chunks.forEach((chunk, i) => {
             const previousText = this.videoContext.lastText;
             this.videoContext.lastText = chunk;
@@ -257,6 +264,7 @@ export class Chat {
                 emotion: ttsJob.screenplay.expression,
                 previousText,
                 nextText: chunks[i + 1],
+                streamId: ttsJob.streamIdx,
               })
               .catch((err) => {
                 console.error("Video Avatar /speak error:", err);
@@ -355,6 +363,17 @@ export class Chat {
         stageSync.broadcastSubtitle(speak.screenplay.text, true);
 
         if (videoBlob) {
+          if (
+            this.userMessageAt > 0 &&
+            this.videoContext.streamIdx === speak.streamIdx &&
+            !this.videoContext.firstPlayed
+          ) {
+            this.videoContext.firstPlayed = true;
+            console.log(
+              "performance_user_to_first_video_ms",
+              Math.round(performance.now() - this.userMessageAt),
+            );
+          }
           this.setChatSpeaking?.(true);
           stageSync.broadcastVideoPlay(videoBlob, speak.screenplay.text);
           await this.videoAvatar.playBlob(videoBlob);
@@ -606,6 +625,7 @@ export class Chat {
     console.debug("wait complete");
 
     if (!amicaLife) {
+      this.userMessageAt = performance.now();
       console.log("receiveMessageFromUser", message);
 
       // For external API
@@ -736,7 +756,11 @@ export class Chat {
 
   public async makeAndHandleStream(messages: Message[]) {
     try {
+      // Includes the LLM's time to answer (the timers in handleChatResponseStream start
+      // only after the response has begun).
+      const t0 = performance.now();
       this.streams.push(await this.getChatResponseStream(messages));
+      console.log("performance_llm_response_start_ms", Math.round(performance.now() - t0));
     } catch (e: any) {
       const errMsg = e.toString();
       console.error(errMsg);

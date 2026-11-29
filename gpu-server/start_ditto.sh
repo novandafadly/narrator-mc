@@ -57,6 +57,11 @@ fi
 if ! command -v gcc >/dev/null 2>&1; then
   APT_PKGS="$APT_PKGS build-essential"
 fi
+# System ffmpeg on the local disk: the imageio-ffmpeg binary inside a venv on a network
+# volume (Runpod /workspace) is slow to start for every clip (~0.5 s per mux).
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  APT_PKGS="$APT_PKGS ffmpeg"
+fi
 if [ -n "$APT_PKGS" ] && command -v apt-get >/dev/null 2>&1; then
   echo ">>> Memasang paket sistem:$APT_PKGS ..."
   SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
@@ -65,7 +70,11 @@ if [ -n "$APT_PKGS" ] && command -v apt-get >/dev/null 2>&1; then
 fi
 
 if [ "$SKIP_PIP_INSTALL" != "true" ]; then
-  echo ">>> Memastikan dependensi Python terpasang..."
+  if command -v ffmpeg >/dev/null 2>&1 && [ -z "${IMAGEIO_FFMPEG_EXE:-}" ]; then
+  export IMAGEIO_FFMPEG_EXE="$(command -v ffmpeg)"
+fi
+
+echo ">>> Memastikan dependensi Python terpasang..."
   pip install -q -r "$SCRIPT_DIR/requirements.txt"
 fi
 

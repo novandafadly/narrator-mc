@@ -4,7 +4,8 @@ Nara Video Avatar Server — Ditto TalkingHead + Edge TTS (id-ID-GadisNeural)
 ==========================================================================
 Exposes the exact HTTP API expected by narrator-mc (VideoAvatarController):
   - GET  /health -> { status, engine, avatar, gpu, sampling_timesteps, source_cached, has_idle, tts }
-  - POST /speak  -> JSON { text, voice?, fps?, emotion?, previous_text?, next_text? } -> video/mp4
+  - POST /speak  -> JSON { text, voice?, fps?, emotion?, previous_text?, next_text?, client_id?, stream_id? }
+                    -> video/mp4 (204 when superseded by a newer answer from the same client)
   - GET  /idle   -> auto-generated seamless idle loop (nara_idle.mp4)
   - GET  /poster -> matched poster image (nara_poster.jpg)
 
@@ -30,7 +31,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 LOG_FORMAT = "[%(asctime)s] %(levelname)s %(message)s"
 LOG_DATEFMT = "%H:%M:%S"
@@ -212,11 +213,12 @@ def x264_params(preset: Optional[str] = None, crf: Optional[str] = None) -> List
     FFmpeg params for Ditto's intermediate libx264 writer.
 
     Ditto's default writer uses libx264 preset "medium" + crf 18 on the CPU, which on a
-    4-vCPU GPU VM can become a bottleneck. "veryfast" keeps Ditto's original quality level
-    (crf 18) at a fraction of the CPU cost. Override with DITTO_X264_PRESET / DITTO_X264_CRF.
+    4-vCPU GPU VM can become a bottleneck. "veryfast" + crf 23 keeps a talking head sharp
+    while making each clip ~40% smaller than crf 18, which matters when clips travel from a
+    far-away GPU region to the venue. Override with DITTO_X264_PRESET / DITTO_X264_CRF.
     """
     preset = preset or os.environ.get("DITTO_X264_PRESET", "veryfast")
-    crf = crf or os.environ.get("DITTO_X264_CRF", "18")
+    crf = crf or os.environ.get("DITTO_X264_CRF", "23")
     return ["-preset", str(preset), "-crf", str(crf)]
 
 
@@ -343,6 +345,18 @@ def elevenlabs_config() -> Optional[Dict[str, Any]]:
     return cfg
 
 
+def elevenlabs_timeout() -> float:
+    """
+    Seconds to wait for ElevenLabs before falling back to Edge TTS (ELEVENLABS_TIMEOUT,
+    default 6). A short sentence normally returns in <0.5 s; waiting the old 20 s on a
+    stalled request left Nara silent for 20+ seconds on stage.
+    """
+    try:
+        return max(1.0, float(os.environ.get("ELEVENLABS_TIMEOUT", "6")))
+    except ValueError:
+        return 6.0
+
+
 def pcm16_to_wav(pcm: bytes, wav_path: Path, sample_rate: int = 16000) -> Path:
     """Wraps raw 16-bit little-endian mono PCM in a WAV container."""
     import wave
@@ -404,9 +418,10 @@ async def synthesize_elevenlabs_wav(
     next_text: Optional[str] = None,
 ) -> Path:
     """Synthesizes speech with ElevenLabs straight to 16kHz PCM (no ffmpeg conversion needed)."""
+    timeout = elevenlabs_timeout()
     try:
         pcm = await asyncio.to_thread(
-            _elevenlabs_request, text, cfg, 20.0, previous_text, next_text
+            _elevenlabs_request, text, cfg, timeout, previous_text, next_text
         )
     except RuntimeError as exc:
         # Some models reject context/settings fields: retry once with the bare request.
@@ -415,7 +430,7 @@ async def synthesize_elevenlabs_wav(
         ):
             log.warning("ElevenLabs rejected extra fields, retrying plain request: %s", exc)
             bare = {k: v for k, v in cfg.items() if k != "voice_settings"}
-            pcm = await asyncio.to_thread(_elevenlabs_request, text, bare)
+            pcm = await asyncio.to_thread(_elevenlabs_request, text, bare, timeout)
         else:
             raise
     return pcm16_to_wav(pcm, work_dir / "tts_16k.wav")
@@ -529,6 +544,39 @@ def mux_video_and_audio(
         raise RuntimeError(f"ffmpeg mux failed: {res.stderr.strip()}")
 
 
+class SupersededRender(Exception):
+    """Raised when a queued /speak belongs to an answer the client has already moved past."""
+
+
+class StreamTracker:
+    """
+    Remembers the newest answer (stream_id) seen per browser (client_id).
+
+    When the audience asks a new question mid-answer, the browser aborts the old clips, but
+    the server would otherwise still render every queued clip of the old answer before the
+    new one (observed: ~20 s of GPU queue). Clips from an older stream are skipped instead.
+    """
+
+    def __init__(self) -> None:
+        self._latest: Dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def observe(self, client_id: Optional[str], stream_id: Optional[int]) -> None:
+        if not client_id or stream_id is None:
+            return
+        with self._lock:
+            if stream_id > self._latest.get(client_id, -1):
+                self._latest[client_id] = stream_id
+            if len(self._latest) > 256:  # bounded memory
+                self._latest.pop(next(iter(self._latest)))
+
+    def is_stale(self, client_id: Optional[str], stream_id: Optional[int]) -> bool:
+        if not client_id or stream_id is None:
+            return False
+        with self._lock:
+            return self._latest.get(client_id, stream_id) > stream_id
+
+
 class DittoEngine:
     """Thread-safe wrapper around antgroup/ditto-talkinghead StreamSDK."""
 
@@ -598,9 +646,11 @@ class DittoEngine:
         fade_in: Optional[int] = None,
         fade_out: Optional[int] = None,
         sampling_timesteps: Optional[int] = None,
+        should_skip: Optional[Callable[[], bool]] = None,
     ) -> Tuple[int, int]:
         """
         Runs Ditto inference synchronously under the GPU lock.
+        If should_skip() is true once the lock is acquired, raises SupersededRender.
         Returns (ditto_ms, mux_ms).
         """
         import numpy as np
@@ -625,6 +675,8 @@ class DittoEngine:
         }
 
         with self._gpu_lock:
+            if should_skip is not None and should_skip():
+                raise SupersededRender()
             t0 = time.perf_counter()
             self.sdk.setup(str(self.source_image), str(output_mp4_path), **setup_kwargs)
             self.sdk.setup_Nd(N_d=num_f, fade_in=f_in, fade_out=f_out)
@@ -705,6 +757,7 @@ class DittoEngine:
         wav_path: Path,
         output_mp4_path: Path,
         emotion: Optional[str] = None,
+        should_skip: Optional[Callable[[], bool]] = None,
     ) -> Tuple[int, int]:
         import librosa
 
@@ -714,6 +767,7 @@ class DittoEngine:
             output_mp4_path=output_mp4_path,
             audio_wav_path=wav_path,
             emotion=emotion,
+            should_skip=should_skip,
         )
 
     def generate_idle_and_poster(self, duration_sec: float = 4.0) -> Tuple[Path, Path]:
@@ -789,8 +843,11 @@ def create_app(engine: Any) -> Any:
         emotion: Optional[str] = Field(default=None)
         previous_text: Optional[str] = Field(default=None, max_length=2000)
         next_text: Optional[str] = Field(default=None, max_length=2000)
+        client_id: Optional[str] = Field(default=None, max_length=64)
+        stream_id: Optional[int] = Field(default=None)
 
     app = FastAPI(title="Nara Ditto TalkingHead Server", version="1.0.0")
+    streams = StreamTracker()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -841,6 +898,13 @@ def create_app(engine: Any) -> Any:
 
         voice = (req.voice or DEFAULT_VOICE).strip()
         t_start = time.perf_counter()
+        streams.observe(req.client_id, req.stream_id)
+
+        def superseded() -> bool:
+            return streams.is_stale(req.client_id, req.stream_id)
+
+        if superseded():
+            return Response(status_code=204, headers={"X-Skipped": "superseded"})
 
         with tempfile.TemporaryDirectory(prefix="nara_speak_") as td:
             work_dir = Path(td)
@@ -866,7 +930,11 @@ def create_app(engine: Any) -> Any:
                     wav_path,
                     output_mp4,
                     req.emotion,
+                    superseded,
                 )
+            except SupersededRender:
+                log.info("/speak skipped | superseded by a newer answer | len=%d chars", len(clean_text))
+                return Response(status_code=204, headers={"X-Skipped": "superseded"})
             except Exception as exc:
                 log.exception("Ditto rendering failed")
                 raise HTTPException(status_code=500, detail=f"Ditto render failed: {exc}") from exc
@@ -875,10 +943,11 @@ def create_app(engine: Any) -> Any:
 
         total_ms = int((time.perf_counter() - t_start) * 1000)
         log.info(
-            "/speak done | total=%dms (tts=%dms %s, ditto=%dms, mux=%dms) | emo=%s | len=%d chars | %.1f KB",
+            "/speak done | total=%dms (tts=%dms %s, queue=%dms, ditto=%dms, mux=%dms) | emo=%s | len=%d chars | %.1f KB",
             total_ms,
             tts_ms,
             tts_provider,
+            max(0, total_ms - tts_ms - ditto_ms - mux_ms),
             ditto_ms,
             mux_ms,
             req.emotion or "default",

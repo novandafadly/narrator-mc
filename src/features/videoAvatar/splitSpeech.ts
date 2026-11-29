@@ -71,3 +71,39 @@ export function splitForVideoAvatar(
   }
   return chunks;
 }
+
+/**
+ * Growth rule for the next chunk in an answer: an RTX 4090 renders ~2.4x faster than
+ * real time, so a chunk up to ~2.2x the length of the one playing now is ready before
+ * that one ends. Starting short and growing keeps the first seam silent.
+ */
+export const VIDEO_CHUNK_GROWTH = 2.2;
+export const VIDEO_CHUNK_MIN_CHARS = 50;
+
+export function nextChunkLimit(prevChunkLen: number): number {
+  if (prevChunkLen <= 0) return VIDEO_CHUNK_MAX_CHARS;
+  return Math.max(
+    VIDEO_CHUNK_MIN_CHARS,
+    Math.min(VIDEO_CHUNK_MAX_CHARS, Math.round(prevChunkLen * VIDEO_CHUNK_GROWTH)),
+  );
+}
+
+/**
+ * Splits text into chunks whose sizes grow from the previous chunk of the same answer
+ * (prevChunkLen; 0 for the first sentence of an answer, which the persona keeps short).
+ */
+export function splitProgressive(text: string, prevChunkLen: number): string[] {
+  const out: string[] = [];
+  let rest = text.replace(/\s+/g, " ").trim();
+  let prev = prevChunkLen;
+  while (rest) {
+    const limit = nextChunkLimit(prev);
+    const pieces = splitForVideoAvatar(rest, limit);
+    if (pieces.length === 0) break;
+    const head = pieces[0];
+    out.push(head);
+    prev = head.length;
+    rest = rest.slice(rest.indexOf(head) + head.length).trim();
+  }
+  return out;
+}

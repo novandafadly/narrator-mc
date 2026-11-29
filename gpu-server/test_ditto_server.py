@@ -207,6 +207,38 @@ class TestDittoServerHelpers(unittest.TestCase):
             asyncio.run(ditto_server.synthesize_elevenlabs_wav("x", cfg, Path(td), "a", "b"))
         self.assertEqual(calls, [("a", "b", True), (None, None, False)])
 
+    def test_stream_tracker_marks_older_answers_stale(self):
+        st = ditto_server.StreamTracker()
+        st.observe("tab1", 3)
+        self.assertFalse(st.is_stale("tab1", 3))
+        st.observe("tab1", 4)
+        self.assertTrue(st.is_stale("tab1", 3))
+        self.assertFalse(st.is_stale("tab1", 4))
+        st.observe("tab1", 2)  # late arrival of an old request does not roll back
+        self.assertTrue(st.is_stale("tab1", 2))
+        self.assertFalse(st.is_stale("tab2", 1))  # other browsers are independent
+        self.assertFalse(st.is_stale(None, 1))
+        self.assertFalse(st.is_stale("tab1", None))
+
+    def test_render_skips_when_superseded(self):
+        eng = ditto_server.DittoEngine.__new__(ditto_server.DittoEngine)
+        eng._gpu_lock = ditto_server.threading.Lock()
+        eng.sampling_timesteps = 15
+        eng.fade_frames = 4
+        eng.max_size = 1024
+        eng.sdk = mock.MagicMock()
+        with self.assertRaises(ditto_server.SupersededRender):
+            eng.render_from_audio_array([0.0] * 16000, Path("/tmp/x.mp4"), should_skip=lambda: True)
+        eng.sdk.setup.assert_not_called()
+
+    def test_elevenlabs_timeout_env(self):
+        with mock.patch.dict("os.environ", {"ELEVENLABS_TIMEOUT": "3.5"}):
+            self.assertEqual(ditto_server.elevenlabs_timeout(), 3.5)
+        with mock.patch.dict("os.environ", {"ELEVENLABS_TIMEOUT": "x"}):
+            self.assertEqual(ditto_server.elevenlabs_timeout(), 6.0)
+        with mock.patch.dict("os.environ", {"ELEVENLABS_TIMEOUT": "0"}):
+            self.assertEqual(ditto_server.elevenlabs_timeout(), 1.0)
+
     def test_trim_wav_silence_keeps_short_pads(self):
         import wave
 
@@ -256,7 +288,7 @@ class TestDittoServerHelpers(unittest.TestCase):
     def test_x264_params_default_and_env_override(self):
         env = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("DITTO_X264_")}
         with mock.patch.dict("os.environ", env, clear=True):
-            self.assertEqual(ditto_server.x264_params(), ["-preset", "veryfast", "-crf", "18"])
+            self.assertEqual(ditto_server.x264_params(), ["-preset", "veryfast", "-crf", "23"])
         with mock.patch.dict("os.environ", {"DITTO_X264_PRESET": "ultrafast", "DITTO_X264_CRF": "23"}):
             self.assertEqual(ditto_server.x264_params(), ["-preset", "ultrafast", "-crf", "23"])
 

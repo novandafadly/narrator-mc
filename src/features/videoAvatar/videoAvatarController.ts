@@ -70,6 +70,12 @@ export function buildPosterUrl(baseUrl: string): string {
  */
 export class VideoAvatarController {
   private activeControllers = new Set<AbortController>();
+  // Identifies this browser tab to the server so clips of an answer the user has already
+  // interrupted can be skipped there instead of blocking the GPU queue.
+  private readonly clientId: string =
+    typeof crypto !== "undefined" && typeof (crypto as any).randomUUID === "function"
+      ? (crypto as any).randomUUID()
+      : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   private player: VideoPlayerHandler | null = null;
   private listeners = new Set<StateListener>();
   private state: VideoAvatarState = {
@@ -214,6 +220,8 @@ export class VideoAvatarController {
       /** Text spoken just before / after this clip, so the TTS keeps a continuous intonation. */
       previousText?: string;
       nextText?: string;
+      /** Answer number in this tab; newer answers make the server skip older queued clips. */
+      streamId?: number;
     },
   ): Promise<Blob | null> {
     const cleanText = text.trim();
@@ -249,6 +257,10 @@ export class VideoAvatarController {
       }
       if (options?.nextText?.trim()) {
         payload.next_text = options.nextText.trim();
+      }
+      if (typeof options?.streamId === "number") {
+        payload.client_id = this.clientId;
+        payload.stream_id = options.streamId;
       }
 
       const res = await fetch(buildSpeakUrl(baseUrl), {
