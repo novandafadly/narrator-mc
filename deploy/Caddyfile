@@ -86,6 +86,24 @@
 		respond "Unauthorized" 401
 	}
 
+	# Alamat server Video Avatar yang didaftarkan pod GPU saat start (sambung otomatis).
+	# GET (dibaca halaman operator) tetap di belakang password; POST dari pod tanpa
+	# password tetapi wajib membawa DITTO_REGISTER_TOKEN (dicek oleh app).
+	@dittoUrl path /ditto-url
+	handle @dittoUrl {
+		rewrite * /api/ditto-url
+		@register method POST
+		handle @register {
+			reverse_proxy {$APP_UPSTREAM:app:3000}
+		}
+		handle {
+			basic_auth {
+				{$BASIC_USER} {$BASIC_HASH}
+			}
+			reverse_proxy {$APP_UPSTREAM:app:3000}
+		}
+	}
+
 	# Semua yang lain: aplikasi Nara, di belakang password.
 	handle {
 		basic_auth {

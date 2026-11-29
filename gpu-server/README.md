@@ -137,6 +137,7 @@ Server memakai ElevenLabs bila dua variabel ini diisi sebelum `start_ditto.sh` d
 | `ELEVENLABS_SIMILARITY` | tidak | (bawaan suara) | 0–1. Kemiripan dengan suara aslinya |
 | `ELEVENLABS_STYLE` | tidak | (bawaan suara) | 0–1. Penekanan gaya bicara; di atas 0 menambah sedikit latensi |
 | `ELEVENLABS_SPEED` | tidak | (bawaan suara) | 0,7–1,2. Kecepatan bicara |
+| `ELEVENLABS_TIMEOUT` | tidak | `6` | Detik menunggu ElevenLabs sebelum pindah ke Edge TTS |
 
 Model alternatif: `eleven_turbo_v2_5` (sedikit lebih natural dari Flash, tetap cepat) atau `eleven_multilingual_v2` (paling natural, latensi lebih tinggi).
 
@@ -155,3 +156,40 @@ echo 'export ELEVENLABS_VOICE_ID=VOICE_ID_ANDA' >> /workspace/.nara_env
 ```
 
 Lalu `source /workspace/.nara_env` sebelum menjalankan `start_ditto.sh`.
+
+### Menyalakan di Runpod dengan satu perintah
+
+Setelah pod Start (atau pindah mesin), cukup jalankan ini di terminal web pod:
+
+```bash
+bash /workspace/narrator-mc/gpu-server/runpod_start.sh
+```
+
+Skrip ini memasang `tmux` + `ffmpeg`, menjalankan server di sesi tmux `nara`,
+menunggu `/health` siap, lalu mencetak alamat server
+`https://<POD_ID>-8000.proxy.runpod.net`. Lihat log dengan `tmux attach -t nara`
+(keluar tanpa mematikan server: `Ctrl+B` lalu `D`). Nilai bawaan: `SOURCE_IMAGE=/workspace/nara_hijab-hd.jpg`,
+`DITTO_MAX_SIZE=1920`, `DITTO_SAMPLING_TIMESTEPS=15`, backend TensorRT. Semuanya bisa
+ditimpa lewat `/workspace/.nara_env`.
+
+Supaya web tersambung sendiri tanpa menempelkan alamat, tambahkan URL pendaftaran dan
+token (sama dengan `DITTO_REGISTER_TOKEN` di `deploy/.env`) ke `/workspace/.nara_env`.
+Token diketik tanpa tampil di layar:
+
+```bash
+echo 'export NARA_REGISTER_URL=https://SITE_ADDRESS_ANDA/ditto-url' >> /workspace/.nara_env
+```
+
+```bash
+read -rsp "Register token: " T && printf 'export NARA_REGISTER_TOKEN=%s\n' "$T" >> /workspace/.nara_env && unset T && chmod 600 /workspace/.nara_env
+```
+
+Skrip lalu mendaftarkan alamat pod ke web, dan mengulanginya setiap 5 menit.
+
+---
+
+## Catatan latensi
+
+- Setiap baris `/speak done` mencatat `queue=…ms`, yaitu waktu menunggu giliran GPU. Bila jawaban lama dipotong pertanyaan baru, potongan jawaban lama yang belum dirender dilewati (respons `204`), karena narrator-mc mengirim `client_id` + `stream_id`.
+- Video keluaran memakai x264 `veryfast` + `crf 23` (atur dengan `DITTO_X264_PRESET` / `DITTO_X264_CRF`), sekitar 40% lebih kecil dari crf 18. Ini penting bila GPU jauh dari venue.
+- `start_ditto.sh` memasang `ffmpeg` sistem bila belum ada dan memakainya lewat `IMAGEIO_FFMPEG_EXE`, karena ffmpeg di dalam venv di network volume lambat dibuka.

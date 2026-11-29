@@ -1,4 +1,6 @@
 import { config } from "@/utils/config";
+import { PlannedClip, VideoClipCache } from "./videoPlan";
+import { getLastProfile, loadProfileClips, saveClip, setLastProfile } from "./clipStore";
 
 export interface VideoAvatarHealth {
   ok: boolean;
@@ -7,6 +9,8 @@ export interface VideoAvatarHealth {
   avatar?: string;
   gpu?: string;
   hasIdle?: boolean;
+  /** Fingerprint of photo + voice + video settings; clips are saved per profile. */
+  clipProfile?: string;
   latencyMs?: number;
   error?: string;
   checkedAt: number;
@@ -17,6 +21,9 @@ export interface VideoAvatarState {
   isFetching: boolean;
   lastHealth: VideoAvatarHealth | null;
   lastError: string | null;
+  /** Clips rendered ahead of time and held in memory (fillers, MC segments). */
+  cachedClips: number;
+  prefetching: boolean;
 }
 
 export type VideoPlayerHandler = {
@@ -61,6 +68,26 @@ export function buildPosterUrl(baseUrl: string): string {
 }
 
 /**
+ * Asks the web server which Video Avatar URL the GPU pod registered last
+ * (see src/pages/api/ditto-url.ts). Returns null when nothing is registered or the
+ * endpoint is unavailable (e.g. local dev without it).
+ */
+export async function fetchRegisteredServerUrl(): Promise<string | null> {
+  for (const path of ["/ditto-url", "/api/ditto-url"]) {
+    try {
+      const res = await fetch(path, { cache: "no-store" });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const url = normalizeVideoAvatarUrl(data?.url);
+      if (url) return url;
+    } catch {
+      // try the next path
+    }
+  }
+  return null;
+}
+
+/**
  * Controller for the photorealistic talking-head Video Avatar backend
  * (MuseTalk v1.5 + Edge TTS exposed via HTTPS, e.g. Cloudflare Tunnel).
  *
@@ -70,6 +97,12 @@ export function buildPosterUrl(baseUrl: string): string {
  */
 export class VideoAvatarController {
   private activeControllers = new Set<AbortController>();
+  // Identifies this browser tab to the server so clips of an answer the user has already
+  // interrupted can be skipped there instead of blocking the GPU queue.
+  private readonly clientId: string =
+    typeof crypto !== "undefined" && typeof (crypto as any).randomUUID === "function"
+      ? (crypto as any).randomUUID()
+      : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   private player: VideoPlayerHandler | null = null;
   private listeners = new Set<StateListener>();
   private state: VideoAvatarState = {
@@ -77,7 +110,12 @@ export class VideoAvatarController {
     isFetching: false,
     lastHealth: null,
     lastError: null,
+    cachedClips: 0,
+    prefetching: false,
   };
+  public readonly clipCache = new VideoClipCache();
+  private prefetchGen = 0;
+  private clipProfile = "";
 
   public getState(): VideoAvatarState {
     return { ...this.state };
@@ -173,6 +211,7 @@ export class VideoAvatarController {
         avatar: data?.avatar,
         gpu: data?.gpu,
         hasIdle: Boolean(data?.has_idle),
+        clipProfile: typeof data?.clip_profile === "string" ? data.clip_profile : undefined,
         latencyMs,
         error: ok ? undefined : `Status server tidak siap: ${String(data?.status)}`,
         checkedAt: Date.now(),
@@ -214,6 +253,10 @@ export class VideoAvatarController {
       /** Text spoken just before / after this clip, so the TTS keeps a continuous intonation. */
       previousText?: string;
       nextText?: string;
+      /** Answer number in this tab; newer answers make the server skip older queued clips. */
+      streamId?: number;
+      /** Pre-rendering: not cancelled by stop() and does not show errors in the panel. */
+      background?: boolean;
     },
   ): Promise<Blob | null> {
     const cleanText = text.trim();
@@ -228,9 +271,12 @@ export class VideoAvatarController {
       throw new Error(errMsg);
     }
 
+    const background = options?.background === true;
     const controller = new AbortController();
-    this.activeControllers.add(controller);
-    this.patchState({ isFetching: true });
+    if (!background) {
+      this.activeControllers.add(controller);
+      this.patchState({ isFetching: true });
+    }
 
     const onExternalAbort = () => controller.abort();
     options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
@@ -250,6 +296,10 @@ export class VideoAvatarController {
       if (options?.nextText?.trim()) {
         payload.next_text = options.nextText.trim();
       }
+      if (typeof options?.streamId === "number") {
+        payload.client_id = this.clientId;
+        payload.stream_id = options.streamId;
+      }
 
       const res = await fetch(buildSpeakUrl(baseUrl), {
         method: "POST",
@@ -263,7 +313,7 @@ export class VideoAvatarController {
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         const msg = `Server Video Avatar /speak gagal (HTTP ${res.status})${errText ? `: ${errText.slice(0, 140)}` : ""}`;
-        this.patchState({ lastError: msg });
+        if (!background) this.patchState({ lastError: msg });
         throw new Error(msg);
       }
 
@@ -272,20 +322,91 @@ export class VideoAvatarController {
         return null;
       }
 
-      this.patchState({ lastError: null });
+      if (!background) this.patchState({ lastError: null });
       return blob;
     } catch (err: any) {
       if (err?.name === "AbortError" || controller.signal.aborted) {
         return null;
       }
       const msg = err?.message || String(err);
-      this.patchState({ lastError: msg });
+      if (!background) this.patchState({ lastError: msg });
       throw err;
     } finally {
       options?.signal?.removeEventListener("abort", onExternalAbort);
-      this.activeControllers.delete(controller);
-      this.patchState({ isFetching: this.activeControllers.size > 0 });
+      if (!background) {
+        this.activeControllers.delete(controller);
+        this.patchState({ isFetching: this.activeControllers.size > 0 });
+      }
     }
+  }
+
+  /**
+   * Renders clips ahead of time (one at a time, yielding to live requests) and keeps them
+   * in memory so MC segments and filler lines play instantly. Returns clips now cached.
+   */
+  public async prefetchClips(items: PlannedClip[], url?: string): Promise<number> {
+    const gen = ++this.prefetchGen;
+    this.patchState({ prefetching: true });
+    try {
+      for (const item of items) {
+        if (gen !== this.prefetchGen) break;
+        if (this.clipCache.has(item.text, item.emotion)) continue;
+        // Live answers first: wait while a real /speak is in flight.
+        while (this.state.isFetching && gen === this.prefetchGen) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        if (gen !== this.prefetchGen) break;
+        try {
+          const blob = await this.fetchSpeakVideo(item.text, {
+            emotion: item.emotion,
+            previousText: item.previousText,
+            nextText: item.nextText,
+            url,
+            background: true,
+          });
+          if (blob && gen === this.prefetchGen) {
+            this.clipCache.set(item.text, item.emotion, blob);
+            if (this.clipProfile) void saveClip(this.clipProfile, item.text, item.emotion, blob);
+            this.patchState({ cachedClips: this.clipCache.size });
+          }
+        } catch (err) {
+          console.warn("Video Avatar prefetch skipped:", err);
+        }
+      }
+    } finally {
+      if (gen === this.prefetchGen) {
+        this.patchState({ prefetching: false, cachedClips: this.clipCache.size });
+      }
+    }
+    return this.clipCache.size;
+  }
+
+  /** Drops cached clips (new server / voice) and stops any running prefetch. */
+  public resetClipCache(): void {
+    this.prefetchGen++;
+    this.clipCache.clear();
+    this.patchState({ prefetching: false, cachedClips: 0 });
+  }
+
+  /**
+   * Switches the clip cache to `profile` (from /health): restores the clips saved in this
+   * browser for it, so they play after a reload or while the GPU server is down.
+   * A different profile (new photo or voice) starts empty.
+   */
+  public async useClipProfile(profile: string): Promise<void> {
+    if (!profile || profile === this.clipProfile) return;
+    this.resetClipCache();
+    this.clipProfile = profile;
+    setLastProfile(profile);
+    const saved = await loadProfileClips(profile);
+    if (this.clipProfile !== profile) return;
+    saved.forEach((blob, key) => this.clipCache.setByKey(key, blob));
+    this.patchState({ cachedClips: this.clipCache.size });
+  }
+
+  /** Restores the clips of the last profile used in this browser (no server needed). */
+  public async restoreSavedClips(): Promise<void> {
+    await this.useClipProfile(getLastProfile());
   }
 
   /**

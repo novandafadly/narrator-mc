@@ -141,6 +141,27 @@ describe("VideoAvatarController", () => {
     const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
     expect(body.previous_text).toBe("Pertama,");
     expect(body).not.toHaveProperty("next_text");
+    expect(body).not.toHaveProperty("stream_id");
+  });
+
+  test("fetchSpeakVideo tags clips with a stable client id and the answer's stream id", async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 204,
+      blob: async () => new Blob([]),
+    })) as any;
+
+    const ctrl = new VideoAvatarController();
+    const r1 = await ctrl.fetchSpeakVideo("a", { url: "https://demo.trycloudflare.com", streamId: 3 });
+    await ctrl.fetchSpeakVideo("b", { url: "https://demo.trycloudflare.com", streamId: 4 });
+
+    const b1 = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    const b2 = JSON.parse((global.fetch as any).mock.calls[1][1].body);
+    expect(b1.stream_id).toBe(3);
+    expect(b2.stream_id).toBe(4);
+    expect(typeof b1.client_id).toBe("string");
+    expect(b1.client_id).toBe(b2.client_id);
+    expect(r1).toBeNull(); // 204 "superseded" -> no clip to play
   });
 
   test("stop() aborts all parallel in-flight /speak requests and stops active player", async () => {

@@ -91,6 +91,32 @@ Build pertama butuh beberapa menit. Di log Caddy, cari baris yang menyatakan
 sertifikat berhasil didapat. Lalu buka `https://<SITE_ADDRESS>`, masukkan user
 dan password, dan coba ketik ke Nara.
 
+## Sambung otomatis ke server video (Runpod)
+
+Alamat server Ditto di Runpod berubah setiap pod pindah mesin. Supaya tidak perlu
+menempelkannya di Panel Operator, pod bisa mendaftarkan alamatnya sendiri ke web ini.
+
+1. Buat token pendaftaran dan simpan di `deploy/.env` sebagai `DITTO_REGISTER_TOKEN`:
+
+   ```bash
+   openssl rand -hex 24
+   ```
+
+2. Terapkan dengan `docker compose up -d --build`.
+3. Di pod, simpan URL dan token yang sama di `/workspace/.nara_env` (lihat
+   `gpu-server/README.md`, bagian Runpod), lalu jalankan `runpod_start.sh`.
+
+Cara kerjanya:
+
+- Pod mengirim `POST /ditto-url` dengan header `Authorization: Bearer <token>`.
+  Rute ini tidak memakai password Basic Auth, tapi tanpa token yang cocok permintaan
+  ditolak. Bila `DITTO_REGISTER_TOKEN` kosong, pendaftaran dimatikan.
+- Hanya alamat `https://` yang diterima.
+- Panel Operator membaca `GET /ditto-url` (di balik password) saat dibuka dan setiap
+  30 detik, lalu tersambung sendiri ke alamat terbaru.
+- Alamat disimpan di dalam container, jadi hilang saat web di-deploy ulang. Pod
+  mendaftar ulang setiap 5 menit, atau jalankan lagi `runpod_start.sh`.
+
 ## Operasi
 
 | Keperluan | Perintah (di folder `deploy/`) |
@@ -98,6 +124,7 @@ dan password, dan coba ketik ke Nara.
 | Perbarui kode | `git pull && docker compose up -d --build` |
 | Ganti API key atau password | edit `.env`, lalu `docker compose up -d --force-recreate caddy` |
 | Ganti model, fallback, atau `PROXY_TOKEN` | edit `.env`, lalu `docker compose up -d --build` (nilai ini tertanam saat build) |
+| Ganti `DITTO_REGISTER_TOKEN` | edit `.env`, lalu `docker compose up -d --force-recreate app` |
 | Lihat log | `docker compose logs -f` |
 | Hentikan | `docker compose down` |
 

@@ -11,6 +11,9 @@ import {
   stageSync,
 } from "@/features/stageSync/stageSync";
 import { config } from "@/utils/config";
+import { useScreenWakeLock } from "@/hooks/useScreenWakeLock";
+import { useIdleCursorHidden } from "@/hooks/useIdleCursorHidden";
+import clsx from "clsx";
 
 function stripEmotionTags(text: string): string {
   return text.replace(/\[[^\]]*\]/g, "").replace(/\s+/g, " ").trim();
@@ -39,6 +42,9 @@ export default function StagePage() {
   });
   const [subtitle, setSubtitle] = useState("");
   const [showHint, setShowHint] = useState(true);
+  // Projector: never sleep, and hide the mouse cursor when it is not moving.
+  useScreenWakeLock();
+  const cursorHidden = useIdleCursorHidden(2000);
 
   const stageAudioRef = useRef(stageState.stageAudio);
   stageAudioRef.current = stageState.stageAudio;
@@ -167,7 +173,10 @@ export default function StagePage() {
 
       <div
         onDoubleClick={toggleFullscreen}
-        className="fixed inset-0 overflow-hidden bg-slate-950 font-sans select-none cursor-default"
+        className={clsx(
+          "fixed inset-0 overflow-hidden bg-slate-950 font-sans select-none",
+          cursorHidden ? "cursor-none [&_*]:cursor-none" : "cursor-default",
+        )}
       >
         {stageState.mode === "video" ? (
           <VideoAvatarViewer

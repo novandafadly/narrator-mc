@@ -35,7 +35,8 @@ import { edgeTTS } from "@/features/edgeTTS/edgeTTS";
 import { speakWithBrowserTTS, stopBrowserTTS } from "@/features/browserTTS/browserTTS";
 import { VideoAvatarController } from "@/features/videoAvatar/videoAvatarController";
 import { videoAvatarController } from "@/features/videoAvatar/videoAvatarContext";
-import { splitForVideoAvatar } from "@/features/videoAvatar/splitSpeech";
+import { splitProgressive } from "@/features/videoAvatar/splitSpeech";
+import { FILLER_TEXTS, planVideoClips, splitScriptedText } from "@/features/videoAvatar/videoPlan";
 import { stageSync } from "@/features/stageSync/stageSync";
 
 import { AmicaLife } from "@/features/amicaLife/amicaLife";
@@ -54,6 +55,8 @@ import { loadVRMAnimation } from '@/lib/VRMAnimation/loadVRMAnimation';
 type Speak = {
   audioBuffer: ArrayBuffer | null;
   videoPromise?: Promise<Blob | null>;
+  /** Filler clip ("Hmm, pertanyaan bagus."): played but kept out of the chat log. */
+  isFiller?: boolean;
   browserTtsText?: string;
   screenplay: Screenplay;
   streamIdx: number;
@@ -74,7 +77,17 @@ export class Chat {
   public videoAvatar: VideoAvatarController = videoAvatarController;
   private activeTtsControllers = new Set<AbortController>();
   // Last text sent to the Video Avatar server in the current answer (TTS intonation context).
-  private videoContext: { streamIdx: number; lastText: string } = { streamIdx: -1, lastText: "" };
+  private videoContext: { streamIdx: number; lastText: string; firstPlayed: boolean } = {
+    streamIdx: -1,
+    lastText: "",
+    firstPlayed: false,
+  };
+  // performance.now() when the latest user message arrived (end-to-end latency log).
+  private userMessageAt = 0;
+  // Filler clips: one per user turn, only if no answer clip is queued yet.
+  private fillerTurn = 0;
+  private turnHasAnswerVideo = false;
+  private fillerIndex = 0;
 
   public setChatLog?: (messageLog: Message[]) => void;
   public setUserMessage?: (message: string) => void;
@@ -234,8 +247,12 @@ export class Chat {
         // Dispatch each sentence to POST /speak in parallel and play sequentially in processSpeakJobs().
         if (this.videoAvatar.isActive() && config("tts_muted") !== "true") {
           const text = cleanTalk({ ...ttsJob.screenplay.talk }).message.trim();
-          // Long sentences are split at clause boundaries so the first chunk renders fast.
-          const chunks = splitForVideoAvatar(text);
+          if (this.videoContext.streamIdx !== ttsJob.streamIdx) {
+            this.videoContext = { streamIdx: ttsJob.streamIdx, lastText: "", firstPlayed: false };
+          }
+          // Chunk sizes grow from the previous chunk so each one is rendered before the one
+          // playing now ends (no silent seams), splitting at clause boundaries.
+          const chunks = splitProgressive(text, this.videoContext.lastText.length);
           if (chunks.length === 0) {
             this.speakJobs.enqueue({
               audioBuffer: null,
@@ -246,26 +263,32 @@ export class Chat {
             continue;
           }
           const tagPrefix = (ttsJob.screenplay.text.match(/^\s*\[[^\]]*\]\s*/) || [""])[0];
-          if (this.videoContext.streamIdx !== ttsJob.streamIdx) {
-            this.videoContext = { streamIdx: ttsJob.streamIdx, lastText: "" };
-          }
+          this.turnHasAnswerVideo = true;
           chunks.forEach((chunk, i) => {
             const previousText = this.videoContext.lastText;
             this.videoContext.lastText = chunk;
-            const videoPromise = this.videoAvatar
-              .fetchSpeakVideo(chunk, {
-                emotion: ttsJob.screenplay.expression,
-                previousText,
-                nextText: chunks[i + 1],
-              })
-              .catch((err) => {
-                console.error("Video Avatar /speak error:", err);
-                this.alert?.error(
-                  "Server Video Avatar gagal merespons",
-                  `${err?.message || err}. Gunakan tombol "Pindah ke Mode 3D VRM (Cadangan)" jika perlu.`,
-                );
-                return null;
-              });
+            // MC segments and fillers rendered ahead of time play from memory instantly.
+            const cached = this.videoAvatar.clipCache.get(
+              chunk,
+              String(ttsJob.screenplay.expression),
+            );
+            const videoPromise: Promise<Blob | null> = cached
+              ? Promise.resolve(cached)
+              : this.videoAvatar
+                  .fetchSpeakVideo(chunk, {
+                    emotion: ttsJob.screenplay.expression,
+                    previousText,
+                    nextText: chunks[i + 1],
+                    streamId: ttsJob.streamIdx,
+                  })
+                  .catch((err) => {
+                    console.error("Video Avatar /speak error:", err);
+                    this.alert?.error(
+                      "Server Video Avatar gagal merespons",
+                      `${err?.message || err}. Gunakan tombol "Pindah ke Mode 3D VRM (Cadangan)" jika perlu.`,
+                    );
+                    return null;
+                  });
 
             const screenplay: Screenplay =
               chunks.length === 1
@@ -351,10 +374,23 @@ export class Chat {
           }
         }
 
-        this.bubbleMessage("assistant", speak.screenplay.text);
-        stageSync.broadcastSubtitle(speak.screenplay.text, true);
+        if (!speak.isFiller) {
+          this.bubbleMessage("assistant", speak.screenplay.text);
+          stageSync.broadcastSubtitle(speak.screenplay.text, true);
+        }
 
         if (videoBlob) {
+          if (
+            this.userMessageAt > 0 &&
+            this.videoContext.streamIdx === speak.streamIdx &&
+            !this.videoContext.firstPlayed
+          ) {
+            this.videoContext.firstPlayed = true;
+            console.log(
+              "performance_user_to_first_video_ms",
+              Math.round(performance.now() - this.userMessageAt),
+            );
+          }
           this.setChatSpeaking?.(true);
           stageSync.broadcastVideoPlay(videoBlob, speak.screenplay.text);
           await this.videoAvatar.playBlob(videoBlob);
@@ -571,17 +607,8 @@ export class Chat {
     }
 
     // Split scripted text into sentences while preserving the leading [emotion] tag
-    const tagMatch = trimmed.match(/^(\[[^\]]+\])\s*/);
-    const leadingTag = tagMatch ? tagMatch[1] : "[happy]";
-    const body = tagMatch ? trimmed.slice(tagMatch[0].length) : trimmed;
-    const rawSentences = body
-      .split(/(?<=[.!?。！？])\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const taggedSentences = (rawSentences.length > 0 ? rawSentences : [body]).map(
-      (s, idx) => (idx === 0 || !s.startsWith("[") ? `${leadingTag} ${s}` : s),
-    );
+    // (shared with clip pre-rendering so cached clips match exactly).
+    const taggedSentences = splitScriptedText(trimmed);
     const screenplays = textsToScreenplay(taggedSentences);
     for (const screenplay of screenplays) {
       if (streamIdx !== this.currentStreamIdx) break;
@@ -590,6 +617,35 @@ export class Chat {
         streamIdx,
       });
     }
+  }
+
+  /**
+   * Video Avatar: if no answer clip is queued shortly after a question, play a short
+   * pre-rendered filler ("Hmm, pertanyaan bagus.") so Nara reacts while the answer renders.
+   */
+  private scheduleFiller() {
+    const turn = ++this.fillerTurn;
+    this.turnHasAnswerVideo = false;
+    if (!this.videoAvatar.isActive() || config("video_avatar_fillers") === "false") return;
+    setTimeout(() => {
+      if (turn !== this.fillerTurn || this.turnHasAnswerVideo) return;
+      for (let tries = 0; tries < FILLER_TEXTS.length; tries++) {
+        const filler = FILLER_TEXTS[this.fillerIndex % FILLER_TEXTS.length];
+        this.fillerIndex++;
+        const [clip] = planVideoClips([filler]);
+        const blob = clip ? this.videoAvatar.clipCache.get(clip.text, clip.emotion) : undefined;
+        if (!blob) continue;
+        const [screenplay] = textsToScreenplay([filler]);
+        this.speakJobs.enqueue({
+          audioBuffer: null,
+          videoPromise: Promise.resolve(blob),
+          screenplay,
+          streamIdx: this.currentStreamIdx,
+          isFiller: true,
+        });
+        return;
+      }
+    }, 700);
   }
 
   // this happens either from text or from voice / whisper completion
@@ -606,6 +662,7 @@ export class Chat {
     console.debug("wait complete");
 
     if (!amicaLife) {
+      this.userMessageAt = performance.now();
       console.log("receiveMessageFromUser", message);
 
       // For external API
@@ -619,6 +676,7 @@ export class Chat {
 
       this.updateAwake();
       this.bubbleMessage("user", message);
+      this.scheduleFiller();
     }
 
     // make new stream
@@ -736,7 +794,11 @@ export class Chat {
 
   public async makeAndHandleStream(messages: Message[]) {
     try {
+      // Includes the LLM's time to answer (the timers in handleChatResponseStream start
+      // only after the response has begun).
+      const t0 = performance.now();
       this.streams.push(await this.getChatResponseStream(messages));
+      console.log("performance_llm_response_start_ms", Math.round(performance.now() - t0));
     } catch (e: any) {
       const errMsg = e.toString();
       console.error(errMsg);
