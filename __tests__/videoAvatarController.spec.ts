@@ -123,6 +123,26 @@ describe("VideoAvatarController", () => {
     );
   });
 
+  test("fetchSpeakVideo sends previous/next text as TTS context when given", async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      blob: async () => new Blob(["x"], { type: "video/mp4" }),
+    })) as any;
+
+    const ctrl = new VideoAvatarController();
+    await ctrl.fetchSpeakVideo("kedua,", {
+      url: "https://demo.trycloudflare.com",
+      voice: "id-ID-GadisNeural",
+      previousText: "Pertama,",
+      nextText: "  ",
+    });
+
+    const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
+    expect(body.previous_text).toBe("Pertama,");
+    expect(body).not.toHaveProperty("next_text");
+  });
+
   test("stop() aborts all parallel in-flight /speak requests and stops active player", async () => {
     const abortedSignals: boolean[] = [];
 

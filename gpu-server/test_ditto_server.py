@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy  # noqa: F401 - import once up front; patch.dict(sys.modules) in a test must not unload it
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ditto_server
 
@@ -152,6 +154,81 @@ class TestDittoServerHelpers(unittest.TestCase):
         self.assertIn("output_format=pcm_16000", captured["url"])
         self.assertEqual(captured["headers"]["xi-api-key"], "k")
         self.assertEqual(captured["body"], {"text": "Halo", "model_id": "eleven_flash_v2_5", "language_code": "id"})
+
+    def test_elevenlabs_config_voice_settings_and_language(self):
+        base = {k: v for k, v in ditto_server.os.environ.items() if not k.startswith("ELEVENLABS_")}
+        env = {**base, "ELEVENLABS_API_KEY": "k", "ELEVENLABS_VOICE_ID": "v",
+               "ELEVENLABS_MODEL_ID": "eleven_multilingual_v2", "ELEVENLABS_STABILITY": "0.4",
+               "ELEVENLABS_SPEED": "1.05", "ELEVENLABS_STYLE": "oops"}
+        with mock.patch.dict("os.environ", env, clear=True):
+            cfg = ditto_server.elevenlabs_config()
+        self.assertEqual(cfg["language_code"], "")  # not supported by multilingual_v2
+        self.assertEqual(cfg["voice_settings"], {"stability": 0.4, "speed": 1.05, "use_speaker_boost": True})
+
+    def test_elevenlabs_request_sends_context(self):
+        captured = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"pcm"
+
+        def fake_urlopen(req, timeout=None):
+            import json
+            captured["body"] = json.loads(req.data.decode())
+            return FakeResp()
+
+        cfg = {"api_key": "k", "voice_id": "v", "model_id": "eleven_flash_v2_5", "language_code": "id",
+               "voice_settings": {"stability": 0.5}}
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            ditto_server._elevenlabs_request("dua", cfg, 5.0, "satu", "tiga")
+        self.assertEqual(captured["body"]["previous_text"], "satu")
+        self.assertEqual(captured["body"]["next_text"], "tiga")
+        self.assertEqual(captured["body"]["voice_settings"], {"stability": 0.5})
+
+    def test_elevenlabs_retries_plain_request_on_400(self):
+        import asyncio
+
+        calls = []
+
+        def fake_request(text, cfg, timeout=20.0, previous_text=None, next_text=None):
+            calls.append((previous_text, next_text, "voice_settings" in cfg))
+            if len(calls) == 1:
+                raise RuntimeError("ElevenLabs HTTP 400: unknown field")
+            return b"\x00\x00" * 16
+
+        cfg = {"api_key": "k", "voice_id": "v", "model_id": "m", "language_code": "", "voice_settings": {"stability": 0.5}}
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(ditto_server, "_elevenlabs_request", fake_request):
+            asyncio.run(ditto_server.synthesize_elevenlabs_wav("x", cfg, Path(td), "a", "b"))
+        self.assertEqual(calls, [("a", "b", True), (None, None, False)])
+
+    def test_trim_wav_silence_keeps_short_pads(self):
+        import wave
+
+        import numpy as np
+
+        rate = 16000
+        sig = np.zeros(rate * 2, dtype=np.int16)
+        sig[rate // 2: rate] = 8000  # 0.5 s of "speech" between 0.5 s and 1.0 s
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(rate)
+                w.writeframes(sig.tobytes())
+            ditto_server.trim_wav_silence(path)
+            with wave.open(str(path), "rb") as w:
+                n = w.getnframes()
+            expected = int(0.5 * rate) + int(0.06 * rate) + int(0.12 * rate)
+            self.assertAlmostEqual(n, expected, delta=2)
+            # missing / silent files are left alone
+            self.assertEqual(ditto_server.trim_wav_silence(Path(td) / "missing.wav"), Path(td) / "missing.wav")
 
     def test_logger_survives_root_logger_reconfiguration(self):
         import io
