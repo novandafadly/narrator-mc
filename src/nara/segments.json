@@ -1,5 +1,17 @@
 [
   {
+    "id": "opening_rakor_doa",
+    "label": "Opening 1 · Salam & Doa",
+    "description": "Rakor Evaluasi Kebijakan Costing PI Group (Lampung): salam, sapaan pejabat, terima kasih ke host PSP, ajakan berdoa. Setelah ini beri jeda 5-10 detik, lalu putar Opening 2.",
+    "text": "[happy] Assalamualaikum warahmatullahi wabarakatuh. Selamat pagi. Salam sejahtera untuk kita semua. Yang saya hormati, Kang Angga, selaku VP Akuntansi Manajemen PI. Mas Dimas, selaku VP Akuntansi Biaya PKG. Bu Shinta, selaku VP Akuntansi PKC. Pak Dendi, selaku VP Akuntansi PIM. Bu Livia, selaku VP Akuntansi PSP. Serta seluruh teman-teman Sahabat Akbi PI Group. [relaxed] Puji syukur marilah kita panjatkan ke hadirat Tuhan Yang Maha Esa, karena atas rahmat-Nya, kita dapat berkumpul bersama dalam acara Rapat Koordinasi Evaluasi Kebijakan Costing PI Group pada hari ini, di kota yang indah, yaitu Lampung. [happy] Pertama-tama, saya ucapkan banyak terima kasih kepada Bu Livia dan Tim Akuntansi PSP, ada Mbak Amelia, Mas Andika, Mbak Ika, Mbak Diah, dan lain-lain, atas kesediaan menjadi host pada acara kali ini. Kami dari Pupuk Indonesia ucapkan banyak terima kasih. [relaxed] Bapak, Ibu, Mbak, dan Mas semua, sebelum kita memulai rangkaian acara, marilah kita tundukkan kepala sejenak untuk berdoa, agar acara kita hari ini dapat berjalan dengan lancar dan membawa manfaat bagi kita semua. [relaxed] Berdoa menurut agama dan kepercayaan masing-masing, dimulai."
+  },
+  {
+    "id": "opening_rakor_sambutan",
+    "label": "Opening 2 · Sambutan",
+    "description": "Rakor Costing PI Group: selesai berdoa, lalu mempersilakan Kang Angga (VP Akuntansi Manajemen PI) memberi sambutan.",
+    "text": "[relaxed] Berdoa selesai. [happy] Sebelum kita memulai agenda utama, pembahasan materi pada hari ini, izin, perkenankan kepada VP Akuntansi Manajemen PI untuk memberikan kata sambutan. [happy] Kepada Kang Angga, waktu dan tempat dipersilakan."
+  },
+  {
     "id": "opening",
     "label": "Opening",
     "description": "Sapaan pembuka Workshop AI Aston Bogor",
