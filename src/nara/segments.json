@@ -1,42 +1,32 @@
 [
   {
-    "id": "opening_rakor_doa",
-    "label": "Opening 1 · Salam & Doa",
-    "description": "Rakor Evaluasi Kebijakan Costing PI Group (Lampung): salam, sapaan pejabat, terima kasih ke host PSP, ajakan berdoa. Setelah ini beri jeda 5-10 detik, lalu putar Opening 2.",
-    "text": "[happy] Assalamualaikum warahmatullahi wabarakatuh. Selamat pagi. Salam sejahtera untuk kita semua. Yang saya hormati, Kang Angga, selaku VP Akuntansi Manajemen PI. Mas Dimas, selaku VP Akuntansi Biaya PKG. Bu Shinta, selaku VP Akuntansi PKC. Pak Dendi, selaku VP Akuntansi PIM. Bu Livia, selaku VP Akuntansi PSP. Serta seluruh teman-teman Sahabat Akbi PI Group. [relaxed] Puji syukur marilah kita panjatkan ke hadirat Tuhan Yang Maha Esa, karena atas rahmat-Nya, kita dapat berkumpul bersama dalam acara Rapat Koordinasi Evaluasi Kebijakan Costing PI Group pada hari ini, di kota yang indah, yaitu Lampung. [happy] Pertama-tama, saya ucapkan banyak terima kasih kepada Bu Livia dan Tim Akuntansi PSP, ada Mbak Amelia, Mas Andika, Mbak Ika, Mbak Diah, dan lain-lain, atas kesediaan menjadi host pada acara kali ini. Kami dari Pupuk Indonesia ucapkan banyak terima kasih. [relaxed] Bapak, Ibu, Mbak, dan Mas semua, sebelum kita memulai rangkaian acara, marilah kita tundukkan kepala sejenak untuk berdoa, agar acara kita hari ini dapat berjalan dengan lancar dan membawa manfaat bagi kita semua. [relaxed] Berdoa menurut agama dan kepercayaan masing-masing, dimulai."
+    "id": "nara_sambutan",
+    "label": "1 · Sambutan Nara",
+    "description": "Diputar tepat setelah video opening. Nara menyapa dan memperkenalkan diri.",
+    "text": "[happy] Selamat pagi, Bapak dan Ibu! Selamat datang di Workshop AI Direktorat Keuangan PT Pupuk Indonesia dan anak perusahaan, di Aston Bogor. Perkenalkan, saya Nara, co-host AI yang akan menemani Bapak dan Ibu membuka acara pagi ini. [relaxed] Wajah dan suara saya dibuat dengan teknologi AI, jadi semua yang Bapak dan Ibu lihat dan dengar ini dihasilkan oleh komputer. [happy] Anggap saja saya contoh kecil dari apa yang akan kita pelajari selama dua hari ke depan."
   },
   {
-    "id": "opening_rakor_sambutan",
-    "label": "Opening 2 · Sambutan",
-    "description": "Rakor Costing PI Group: selesai berdoa, lalu mempersilakan Kang Angga (VP Akuntansi Manajemen PI) memberi sambutan.",
-    "text": "[relaxed] Berdoa selesai. [happy] Sebelum kita memulai agenda utama, pembahasan materi pada hari ini, izin, perkenankan kepada VP Akuntansi Manajemen PI untuk memberikan kata sambutan. [happy] Kepada Kang Angga, waktu dan tempat dipersilakan."
+    "id": "nara_ajak_bertanya",
+    "label": "2 · Ajak Bertanya",
+    "description": "Membuka tanya jawab singkat (2-3 pertanyaan) sebelum diserahkan ke MC.",
+    "text": "[happy] Nah, supaya tidak hanya saya yang bicara, saya ingin kenalan dulu dengan Bapak dan Ibu. [relaxed] Silakan, boleh ajukan satu atau dua pertanyaan untuk saya, tentang apa saja."
   },
   {
-    "id": "opening",
-    "label": "Opening",
-    "description": "Sapaan pembuka Workshop AI Aston Bogor",
-    "audioUrl": "/audio/opening.mp3",
-    "text": "[happy] Selamat pagi Bapak dan Ibu dari Direktorat Keuangan PT Pupuk Indonesia dan anak perusahaan! Saya Nara, co-host AI yang siap menemani MC di Workshop AI di Aston Bogor hari ini. Semoga dua hari ini penuh inspirasi dan ide segar untuk kita semua!"
+    "id": "nara_serahkan_mc",
+    "label": "3 · Gambaran Acara & Serahkan ke MC",
+    "description": "Menutup tanya jawab, gambaran dua hari, lalu menyerahkan acara ke MC manusia.",
+    "text": "[happy] Terima kasih atas pertanyaannya, Bapak dan Ibu, seru sekali! Sebelum saya serahkan ke MC, izinkan saya menyampaikan gambaran singkat acara kita. [relaxed] Hari pertama, kita belajar dasar-dasar AI dan tools-nya, responsible AI dan penanganan data, prompt engineering, sampai praktik analisis data dan laporan. Hari kedua, kita mencari use case, memprioritaskan value, data, dan risiko, lalu merancang prototype bersama, hingga presentasi dan penetapan langkah berikutnya. [happy] Jadi bukan hanya teori, Bapak dan Ibu akan pulang membawa ide solusi AI yang nyata. Selamat mengikuti workshop, dan kini saya serahkan acara kepada MC kita. Silakan!"
   },
   {
-    "id": "ice_breaker",
-    "label": "Ice-Breaker",
-    "description": "Pencair suasana di tengah sesi",
-    "audioUrl": "/audio/ice_breaker.mp3",
-    "text": "[relaxed] Bapak dan Ibu, sebelum lanjut, boleh dong kita tarik napas sebentar dan senyum ke sebelah kanan dan kiri! Belajar AI itu paling seru kalau suasana santai dan penuh semangat. Yuk, kita lanjut lagi dengan energi penuh!"
+    "id": "cadangan_minta_ulang",
+    "label": "Cadangan · Minta Ulang",
+    "description": "Bila pertanyaan tidak terdengar jelas atau salah tangkap.",
+    "text": "[shy] Mohon maaf, Bapak dan Ibu, suaranya kurang terdengar jelas di telinga saya. Boleh diulang sekali lagi pertanyaannya?"
   },
   {
-    "id": "transition",
-    "label": "Transisi Q&A",
-    "description": "Ajak audiens bertanya lewat MC",
-    "audioUrl": "/audio/transition.mp3",
-    "text": "[happy] Wah, seru sekali ya obrolan kita, Bapak dan Ibu! Kalau ada pertanyaan atau rasa penasaran seputar AI, silakan langsung sampaikan ke MC ya. Saya siap ikut meramaikan diskusi kita di sini!"
-  },
-  {
-    "id": "closing",
-    "label": "Closing",
-    "description": "Penutup acara Workshop AI",
-    "audioUrl": "/audio/closing.mp3",
-    "text": "[happy] Terima kasih banyak Bapak dan Ibu atas energi dan kebersamaannya selama Workshop AI di Aston Bogor! Semoga berbagai gagasan tentang AI dari acara ini bermanfaat untuk langkah ke depan. Sampai jumpa di kesempatan berikutnya!"
+    "id": "cadangan_tutup_tanya",
+    "label": "Cadangan · Tutup Tanya Jawab",
+    "description": "Bila waktu habis atau pertanyaan sulit; lanjutkan dengan segmen 3.",
+    "text": "[happy] Wah, pertanyaannya menarik sekali, Bapak dan Ibu. Karena waktu kita terbatas, pertanyaan lainnya bisa kita lanjutkan bersama para narasumber selama workshop ya."
   }
 ]
