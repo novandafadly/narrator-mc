@@ -1,6 +1,7 @@
 import { textsToScreenplay } from "@/features/chat/messages";
 import segments from "@/nara/segments.json";
 import fillers from "@/nara/fillers.json";
+import faq from "@/nara/faq.json";
 import { cleanTalk } from "@/utils/cleanTalk";
 import { splitProgressive } from "./splitSpeech";
 
@@ -61,7 +62,7 @@ export function clipKey(text: string, emotion?: string): string {
 export class VideoClipCache {
   private clips = new Map<string, Blob>();
 
-  constructor(private readonly maxClips = 80) {}
+  constructor(private readonly maxClips = 240) {}
 
   get(text: string, emotion?: string): Blob | undefined {
     return this.clips.get(clipKey(text, emotion));
@@ -97,7 +98,7 @@ export class VideoClipCache {
 
 export const FILLER_TEXTS: string[] = fillers as string[];
 
-/** Clips worth rendering ahead of the show: filler lines first, then every MC segment. */
+/** Clips worth rendering ahead of the show: fillers, then every MC segment, then FAQ answers. */
 export function buildPrefetchPlan(): PlannedClip[] {
   const plan: PlannedClip[] = [];
   for (const filler of FILLER_TEXTS) {
@@ -105,6 +106,9 @@ export function buildPrefetchPlan(): PlannedClip[] {
   }
   for (const seg of segments as { text?: string }[]) {
     if (seg.text) plan.push(...planVideoClips(splitScriptedText(seg.text)));
+  }
+  for (const entry of faq as { answer?: string }[]) {
+    if (entry.answer) plan.push(...planVideoClips(splitScriptedText(entry.answer)));
   }
   return plan;
 }

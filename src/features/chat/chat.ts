@@ -38,6 +38,7 @@ import { videoAvatarController } from "@/features/videoAvatar/videoAvatarContext
 import { splitProgressive } from "@/features/videoAvatar/splitSpeech";
 import { FILLER_TEXTS, planVideoClips, splitScriptedText } from "@/features/videoAvatar/videoPlan";
 import { stageSync } from "@/features/stageSync/stageSync";
+import { matchFaq } from "@/features/faq/faqMatch";
 
 import { AmicaLife } from "@/features/amicaLife/amicaLife";
 
@@ -676,6 +677,17 @@ export class Chat {
 
       this.updateAwake();
       this.bubbleMessage("user", message);
+
+      // Questions that match the FAQ play a pre-rendered answer at once, without the LLM.
+      if (config("faq_enabled") !== "false") {
+        const hit = matchFaq(message);
+        if (hit) {
+          console.log("faq_hit", hit.entry.id, hit.question, hit.score.toFixed(2));
+          this.fillerTurn++; // cancel any pending filler
+          await this.speakDirect(hit.entry.answer);
+          return;
+        }
+      }
       this.scheduleFiller();
     }
 

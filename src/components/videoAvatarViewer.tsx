@@ -282,6 +282,7 @@ export default function VideoAvatarViewer({
   }, [avatarCtrl, playBlob, stopPlayback]);
 
   const [fillersOn, setFillersOn] = useState(() => config("video_avatar_fillers") !== "false");
+  const [faqOn, setFaqOn] = useState(() => config("faq_enabled") !== "false");
 
   // Saves the URL, checks /health, refreshes idle assets and pre-renders fillers + MC segments.
   const connectToServer = useCallback(
@@ -350,6 +351,12 @@ export default function VideoAvatarViewer({
     const next = !fillersOn;
     setFillersOn(next);
     await updateConfig("video_avatar_fillers", next ? "true" : "false");
+  };
+
+  const handleToggleFaq = async () => {
+    const next = !faqOn;
+    setFaqOn(next);
+    await updateConfig("faq_enabled", next ? "true" : "false");
   };
 
   const handleTestSpeak = async () => {
@@ -559,6 +566,18 @@ export default function VideoAvatarViewer({
                         className="h-3.5 w-3.5"
                       />
                       <span>Klip pengisi</span>
+                    </label>
+                    <label
+                      className="flex items-center gap-1.5 cursor-pointer"
+                      title="Pertanyaan yang mirip daftar FAQ langsung dijawab dengan klip siap putar, tanpa LLM"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={faqOn}
+                        onChange={handleToggleFaq}
+                        className="h-3.5 w-3.5"
+                      />
+                      <span>Jawaban FAQ</span>
                     </label>
                   </div>
                 )}
