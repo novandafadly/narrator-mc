@@ -42,7 +42,11 @@ fi
 echo ">>> Virtualenv (Python 3.10) di $VENV..."
 PY="$(command -v python3.10 || true)"
 [ -n "$PY" ] || { echo "ERROR: python3.10 tidak ditemukan (README upstream memakai 3.10)."; exit 1; }
-[ -d "$VENV" ] || "$PY" -m venv "$VENV"
+if [ ! -f "$VENV/bin/activate" ]; then
+  rm -rf "$VENV"
+  apt-get update -qq && apt-get install -y -qq python3.10-venv >/dev/null
+  "$PY" -m venv "$VENV"
+fi
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
 pip install -q -U pip wheel setuptools
