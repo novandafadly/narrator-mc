@@ -7,7 +7,10 @@
 #   quality  fp8 quantized, 40 step (default; 24 GB VRAM cukup, paling lambat).
 #   fast     FusionX LoRA, 8 step (butuh setup dengan WITH_LORA=1; warna bisa bergeser pada video >1 menit).
 #
-# Env: PROMPT="deskripsi teks adegan", SIZE=infinitetalk-480|infinitetalk-720.
+# Env: PROMPT="deskripsi teks adegan", SIZE=infinitetalk-480|infinitetalk-720,
+#      MAX_FRAME_NUM=jumlah frame maksimum (default: dihitung dari durasi audio, 25 fps).
+# Audio apa pun (mp3/wav) diubah otomatis ke WAV 16 kHz mono. Upstream membatasi 1000 frame (40 detik)
+# kalau --max_frame_num tidak diisi, jadi skrip ini selalu mengisinya.
 # Catatan: belum diuji di GPU asli. Render butuh menit sampai jam, bukan real-time.
 set -euo pipefail
 
@@ -29,8 +32,13 @@ mkdir -p "$OUT_DIR"
 source "$VENV/bin/activate"
 
 JSON="$(mktemp --suffix=.json)"
-trap 'rm -f "$JSON"' EXIT
-IMG="$IMG" AUD="$AUD" PROMPT="$PROMPT" python - >"$JSON" <<'PY'
+WAV="$(mktemp --suffix=.wav)"
+trap 'rm -f "$JSON" "$WAV"' EXIT
+ffmpeg -v error -y -i "$AUD" -ac 1 -ar 16000 "$WAV"
+DUR="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$WAV")"
+MAX_FRAME_NUM="${MAX_FRAME_NUM:-$(python3 -c "import math,sys;print(math.ceil(float(sys.argv[1])*25)+25)" "$DUR")}"
+echo ">>> Audio ${DUR}s, max_frame_num=$MAX_FRAME_NUM"
+IMG="$IMG" AUD="$WAV" PROMPT="$PROMPT" python - >"$JSON" <<'PY'
 import json, os
 print(json.dumps({
     "prompt": os.environ["PROMPT"],
@@ -48,6 +56,7 @@ COMMON=(
   --mode streaming
   --motion_frame 9
   --num_persistent_param_in_dit 0
+  --max_frame_num "$MAX_FRAME_NUM"
 )
 
 case "$PRESET" in
